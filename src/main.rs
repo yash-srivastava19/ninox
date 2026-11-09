@@ -1,4 +1,5 @@
 mod config;
+mod issue;
 mod pr;
 mod run;
 mod tokens;
@@ -8,7 +9,11 @@ use std::process::ExitCode;
 
 type Handler = fn(&Project, &[String]) -> Result<(), String>;
 
-const COMMANDS: &[(&str, Handler)] = &[("pr", pr::run), ("tokens", tokens::run)];
+const COMMANDS: &[(&str, Handler)] = &[
+    ("issue", issue::run),
+    ("pr", pr::run),
+    ("tokens", tokens::run),
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
