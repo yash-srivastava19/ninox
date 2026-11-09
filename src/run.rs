@@ -1,0 +1,79 @@
+use std::path::Path;
+use std::process::Command;
+
+const SALIENT_CAP: usize = 20;
+
+pub struct Outcome {
+    pub ok: bool,
+    pub output: String,
+}
+
+pub fn capture(program: &str, args: &[&str], dir: &Path) -> Result<Outcome, String> {
+    capture_with_env(program, args, dir, &[])
+}
+
+pub fn capture_with_env(
+    program: &str,
+    args: &[&str],
+    dir: &Path,
+    env: &[(&str, &str)],
+) -> Result<Outcome, String> {
+    let output = Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .output()
+        .map_err(|error| format!("could not start `{program}`: {error}"))?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(Outcome {
+        ok: output.status.success(),
+        output: text,
+    })
+}
+
+/// Success prints one line; failure prints only the lines that say what broke.
+pub fn salient(output: &str) -> String {
+    const MARKERS: &[&str] = &[
+        "error", "warning", "FAILED", "panicked", "-->", "Diff in", "mismatch",
+    ];
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let marked: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| MARKERS.iter().any(|marker| line.contains(marker)))
+        .collect();
+    let chosen = if marked.is_empty() {
+        &lines[lines.len().saturating_sub(SALIENT_CAP)..]
+    } else {
+        &marked[..]
+    };
+    chosen
+        .iter()
+        .take(SALIENT_CAP)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::salient;
+
+    #[test]
+    fn keeps_only_marked_lines_when_present() {
+        let text = "noise\nerror: boom\nmore noise\n --> src/a.rs:1\n";
+        assert_eq!(salient(text), "error: boom\n --> src/a.rs:1");
+    }
+
+    #[test]
+    fn falls_back_to_the_tail() {
+        let text: String = (0..40).map(|n| format!("line {n}\n")).collect();
+        let shown = salient(&text);
+        assert_eq!(shown.lines().count(), 20);
+        assert!(shown.ends_with("line 39"));
+    }
+}

@@ -1,0 +1,89 @@
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Deserialize)]
+pub struct Project {
+    pub name: String,
+    pub path: PathBuf,
+    pub github: String,
+    pub base: String,
+    pub gates: BTreeMap<String, Vec<String>>,
+    pub ship: Ship,
+    pub tracker: Tracker,
+    pub private: BTreeMap<String, PathBuf>,
+    pub docs: Docs,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Ship {
+    pub line_limit: usize,
+    pub uncounted_prefix: String,
+    pub commit_scopes: Vec<String>,
+    pub branch_format: String,
+    pub merge: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Tracker {
+    pub kind: String,
+    pub team: String,
+    pub project: String,
+    pub key_prefix: String,
+    pub env_file: String,
+    pub env_var: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Docs {
+    pub path: PathBuf,
+}
+
+impl Project {
+    pub fn repos(&self) -> Vec<String> {
+        let owner = self.github.split('/').next().unwrap_or_default();
+        let dirs = [&self.path, &self.docs.path, &self.private["bench"]];
+        dirs.iter()
+            .filter_map(|dir| dir.file_name())
+            .map(|name| format!("{owner}/{}", name.to_string_lossy()))
+            .collect()
+    }
+}
+
+pub fn ninox_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+pub fn load(name: &str) -> Result<Project, String> {
+    let file = ninox_root().join("projects").join(format!("{name}.toml"));
+    let text = std::fs::read_to_string(&file)
+        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let mut project: Project =
+        toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+    let base = ninox_root();
+    project.path = resolve(&base, &project.path);
+    project.docs.path = resolve(&base, &project.docs.path);
+    for path in project.private.values_mut() {
+        *path = resolve(&base, path);
+    }
+    Ok(project)
+}
+
+fn resolve(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ruru_config_loads() {
+        let project = super::load("ruru").unwrap();
+        assert_eq!(project.ship.line_limit, 600);
+        assert_eq!(project.tracker.key_prefix, "RUR");
+        assert_eq!(project.gates["check"], ["./x", "check"]);
+    }
+}

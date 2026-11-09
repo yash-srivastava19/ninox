@@ -1,0 +1,32 @@
+name = "ruru"
+path = "../ruru"
+github = "yash-srivastava19/ruru"
+base = "origin/main"
+
+# Gates are commands run from `path`. Success prints one line; ninox shows only failing lines.
+[gates]
+check = ["./x", "check"]
+lint = ["./x", "lint"]
+
+[ship]
+line_limit = 600
+uncounted_prefix = "compiler/tests/cases/"
+commit_scopes = ["lexer", "parser", "check", "emit", "runtime", "stdlib", "cli", "editors", "ci"]
+branch_format = "rur-{n}-{slug}"
+merge = "squash"
+
+[tracker]
+kind = "linear"
+team = "Ruru-core"
+project = "ruru-engineering"
+key_prefix = "RUR"
+env_file = "~/.config/ruru/env"
+env_var = "LINEAR_API_KEY"
+
+# Private paths: run from a sibling repo, never read by ninox itself.
+[private]
+bench = "../ruru-bench"
+holdouts = "../ruru-bench/holdouts"
+
+[docs]
+path = "../ruru-docs"
