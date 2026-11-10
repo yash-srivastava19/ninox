@@ -118,7 +118,17 @@ fn run_gate(
         vars.push(("PR_BODY".to_string(), body.to_string()));
     }
     let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let (program, args) = gate.command.split_first().ok_or("empty gate command")?;
+    let bench = project
+        .private
+        .get("bench")
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let command: Vec<String> = gate
+        .command
+        .iter()
+        .map(|part| part.replace("{bench}", &bench).replace("{tree}", "."))
+        .collect();
+    let (program, args) = command.split_first().ok_or("empty gate command")?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let outcome = run::capture_with_env(program, &args, tree, &vars)?;
     Ok(if outcome.ok {

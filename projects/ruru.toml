@@ -45,6 +45,26 @@ command = ["./x", "lint"]
 env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
 pr_text = true
 
+[[review.gates]]
+name = "determinism"
+command = ["./x", "determinism"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+
+[[review.gates]]
+name = "sanitize"
+command = ["./x", "sanitize"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+
+[[review.gates]]
+name = "holdouts"
+command = ["python3", "{bench}/holdouts.py", "{tree}"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+
+[[review.gates]]
+name = "smoke"
+command = ["./x", "smoke"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+
 [[review.watch]]
 name = "run output of existing goldens"
 prefix = "compiler/tests/cases/"
