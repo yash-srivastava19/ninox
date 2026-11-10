@@ -38,6 +38,24 @@ pub fn move_to(tracker: &Tracker, id: &str, state: &str) -> Result<(), String> {
     set_state(&api_key(tracker)?, id, state)
 }
 
+pub fn fetch(tracker: &Tracker, id: &str) -> Result<(String, String), String> {
+    let found = graphql(
+        &api_key(tracker)?,
+        "query($id:String!){issue(id:$id){title description}}",
+        json!({"id": id}),
+    )?;
+    if found["issue"].is_null() {
+        return Err(format!("no issue {id}"));
+    }
+    let text = |field: &str| {
+        found["issue"][field]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok((text("title"), text("description")))
+}
+
 fn create(tracker: &Tracker, key: &str, title: &str, rest: &[&str]) -> Result<(), String> {
     let (body, labels) = split_labels(rest)?;
     let scope = graphql(

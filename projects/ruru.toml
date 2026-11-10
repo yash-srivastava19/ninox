@@ -72,3 +72,8 @@ holdouts = "../ruru-bench/holdouts"
 
 [docs]
 path = "../ruru-docs"
+
+[builder]
+brief = "../ruru-docs/agent-brief.md"
+max_files = 25
+max_turns = 40

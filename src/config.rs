@@ -14,6 +14,7 @@ pub struct Project {
     pub private: BTreeMap<String, PathBuf>,
     pub docs: Docs,
     pub review: Review,
+    pub builder: Builder,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +65,7 @@ pub fn load(name: &str) -> Result<Project, String> {
     let base = ninox_root();
     project.path = resolve(&base, &project.path);
     project.docs.path = resolve(&base, &project.docs.path);
+    project.builder.brief = resolve(&base, &project.builder.brief);
     for path in project.private.values_mut() {
         *path = resolve(&base, path);
     }
@@ -76,6 +78,13 @@ fn resolve(base: &Path, path: &Path) -> PathBuf {
     } else {
         base.join(path)
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Builder {
+    pub brief: PathBuf,
+    pub max_files: usize,
+    pub max_turns: usize,
 }
 
 #[derive(Debug, Deserialize)]

@@ -266,7 +266,7 @@ fn current_branch(root: &Path) -> Result<String, String> {
     Ok(git(root, &["branch", "--show-current"])?.trim().to_string())
 }
 
-fn issue_number(prefix: &str, issue: &str) -> Result<u32, String> {
+pub fn issue_number(prefix: &str, issue: &str) -> Result<u32, String> {
     issue
         .strip_prefix(&format!("{prefix}-"))
         .and_then(|digits| digits.parse().ok())
@@ -294,7 +294,7 @@ fn validate_subject(scopes: &[String], subject: &str) -> Result<(), String> {
     }
 }
 
-fn branch_name(ship: &Ship, number: u32, subject: &str) -> String {
+pub fn branch_name(ship: &Ship, number: u32, subject: &str) -> String {
     let message = subject
         .split_once(": ")
         .map_or(subject, |(_, message)| message);

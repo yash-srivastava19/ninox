@@ -1,4 +1,6 @@
+mod checkpoint;
 mod config;
+mod dispatch;
 mod forge;
 mod git;
 mod issue;
@@ -15,6 +17,8 @@ use std::process::ExitCode;
 type Handler = fn(&Project, &[String]) -> Result<(), String>;
 
 const COMMANDS: &[(&str, Handler)] = &[
+    ("checkpoint", checkpoint::run),
+    ("dispatch", dispatch::run),
     ("issue", issue::run),
     ("land", land::run),
     ("pr", pr::run),
