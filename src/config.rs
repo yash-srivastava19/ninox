@@ -22,6 +22,8 @@ pub struct Ship {
     pub commit_scopes: Vec<String>,
     pub branch_format: String,
     pub merge: String,
+    pub gates: Vec<String>,
+    pub pr_body: String,
 }
 
 #[derive(Debug, Deserialize)]

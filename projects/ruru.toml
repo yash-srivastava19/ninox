@@ -14,6 +14,24 @@ uncounted_prefix = "compiler/tests/cases/"
 commit_scopes = ["lexer", "parser", "check", "emit", "runtime", "stdlib", "cli", "editors", "ci"]
 branch_format = "rur-{n}-{slug}"
 merge = "squash"
+gates = ["check"]
+pr_body = """Linear issue: {issue}
+
+## What changed
+
+{subject}
+
+## How verified
+
+`./x check`: PASS (fmt, clippy, test, examples)
+
+## Checklist
+
+- [x] `cargo fmt --check`
+- [x] `cargo clippy --all-targets -- -D warnings`
+- [x] `cargo test`
+- [ ] Golden files read, not just accepted
+"""
 
 [tracker]
 kind = "linear"
