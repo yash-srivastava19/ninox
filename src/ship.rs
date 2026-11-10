@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(
             branch_name(
                 &ship(),
-                160,
+                Some(160),
                 "feat(cli): add the ./x dev tool, with extras now"
             ),
             "rur-160-add-the-x-dev-tool-with"
