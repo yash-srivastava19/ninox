@@ -25,7 +25,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let number = issue.map(|id| issue_number(prefix, id)).transpose()?;
     let ship = &project.ship;
     validate_subject(&ship.commit_scopes, subject)?;
-    let title = issue.map_or_else(|| subject.to_string(), |id| format!("{subject} ({id})"));
+    let title = titled(subject, issue.map(String::as_str));
 
     let root = project.path.as_path();
     let branch = current_branch(root)?;
@@ -69,6 +69,15 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     };
     println!("{url}");
     Ok(())
+}
+
+fn titled(subject: &str, issue: Option<&str>) -> String {
+    match issue {
+        Some(id) if !subject.trim_end().ends_with(&format!("({id})")) => {
+            format!("{subject} ({id})")
+        }
+        _ => subject.to_string(),
+    }
 }
 
 fn gates(project: &Project) -> Result<Vec<String>, String> {
@@ -330,6 +339,7 @@ fn body(ship: &Ship, issue: &str, subject: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::titled;
     use super::{
         branch_name, counted_lines, issue_number, refuse_nothing_to_ship, refuse_oversized,
         refuse_strays, strays, validate_subject,
@@ -415,6 +425,17 @@ mod tests {
             ),
             "rur-160-add-the-x-dev-tool-with"
         );
+    }
+
+    #[test]
+    fn the_title_names_the_issue_once() {
+        assert_eq!(titled("feat: a", Some("RUR-1")), "feat: a (RUR-1)");
+        assert_eq!(titled("feat: a (RUR-1)", Some("RUR-1")), "feat: a (RUR-1)");
+        assert_eq!(
+            titled("feat: a (RUR-2)", Some("RUR-1")),
+            "feat: a (RUR-2) (RUR-1)"
+        );
+        assert_eq!(titled("feat: a", None), "feat: a");
     }
 
     #[test]

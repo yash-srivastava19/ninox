@@ -118,6 +118,17 @@ fn set_state(key: &str, id: &str, state: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn archive(tracker: &Tracker, id: &str) -> Result<(), String> {
+    let key = api_key(tracker)?;
+    let issue = lookup(&key, id)?;
+    graphql(
+        &key,
+        "mutation($id:String!){issueArchive(id:$id){success}}",
+        json!({"id": issue["id"]}),
+    )?;
+    Ok(())
+}
+
 fn lookup(key: &str, id: &str) -> Result<Value, String> {
     let found = graphql(
         key,
