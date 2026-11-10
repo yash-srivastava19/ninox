@@ -4,6 +4,7 @@ use crate::config::Project;
 use crate::forge;
 use crate::git::git;
 use crate::issue;
+use crate::prune;
 use crate::review::{self, Held};
 use crate::run;
 
@@ -41,6 +42,22 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     println!("merged #{number}");
 
     remove_worktree(&project.path, &assessment.branch);
+    let remote = project
+        .base
+        .split_once('/')
+        .map_or("origin", |(remote, _)| remote);
+    let merged = forge::MergedBranch {
+        name: assessment.branch.clone(),
+        head: assessment.head.clone(),
+    };
+    let _ = git(&project.path, &["fetch", "-q", "--prune", remote]);
+    match prune::finish(&project.path, remote, &merged, true) {
+        Ok(_) => {}
+        Err(error) => eprintln!(
+            "warning: merged, but could not delete {}: {error}",
+            merged.name
+        ),
+    }
     let tracker = &project.tracker;
     match issue::in_title(&tracker.key_prefix, &assessment.title) {
         Some(id) if keep_open => println!("{id} stays open"),

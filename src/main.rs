@@ -6,6 +6,7 @@ mod git;
 mod issue;
 mod land;
 mod pr;
+mod prune;
 mod review;
 mod run;
 mod ship;
@@ -22,6 +23,7 @@ const COMMANDS: &[(&str, Handler)] = &[
     ("issue", issue::run),
     ("land", land::run),
     ("pr", pr::run),
+    ("prune", prune::run),
     ("review", review::run),
     ("ship", ship::run),
     ("tokens", tokens::run),

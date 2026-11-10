@@ -38,7 +38,7 @@ pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
             "-R",
             &project.github,
             "--json",
-            "number,title,headRefName,body,additions,deletions,files,statusCheckRollup",
+            "number,title,state,headRefName,headRefOid,body,additions,deletions,files,statusCheckRollup",
         ],
         &project.path,
     )?;
@@ -75,6 +75,42 @@ pub fn squash_merge(project: &Project, number: u32, subject: &str) -> Result<(),
             run::salient(&merged.output)
         ))
     }
+}
+
+pub struct MergedBranch {
+    pub name: String,
+    pub head: String,
+}
+
+pub fn merged_branches(project: &Project) -> Result<Vec<MergedBranch>, String> {
+    let listed = run::capture(
+        "gh",
+        &[
+            "pr",
+            "list",
+            "-R",
+            &project.github,
+            "--state",
+            "merged",
+            "--limit",
+            "1000",
+            "--json",
+            "headRefName,headRefOid",
+        ],
+        &project.path,
+    )?;
+    if !listed.ok {
+        return Err(format!("gh failed\n{}", run::salient(&listed.output)));
+    }
+    let prs: Vec<Value> = serde_json::from_str(&listed.output)
+        .map_err(|error| format!("unreadable gh output: {error}"))?;
+    Ok(prs
+        .iter()
+        .map(|pr| MergedBranch {
+            name: pr["headRefName"].as_str().unwrap_or_default().to_string(),
+            head: pr["headRefOid"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect())
 }
 
 fn existing_pr_url(view_ok: bool, output: &str) -> Option<&str> {

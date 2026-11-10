@@ -21,6 +21,7 @@ pub struct Held {
 pub struct Assessment {
     pub title: String,
     pub branch: String,
+    pub head: String,
     pub ci: &'static str,
     pub held: Vec<Held>,
     pub report: String,
@@ -85,6 +86,7 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     Ok(Assessment {
         title: title.to_string(),
         branch: view["headRefName"].as_str().unwrap_or_default().to_string(),
+        head: view["headRefOid"].as_str().unwrap_or_default().to_string(),
         ci,
         failures: failure_details(&conflicts, &gates),
         held,
