@@ -41,6 +41,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     forge::squash_merge(project, number, &assessment.title)?;
     println!("merged #{number}");
 
+    let main = main_checkout(&project.path);
     remove_worktree(&project.path, &assessment.branch);
     let remote = project
         .base
@@ -50,8 +51,8 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         name: assessment.branch.clone(),
         head: assessment.head.clone(),
     };
-    let _ = git(&project.path, &["fetch", "-q", "--prune", remote]);
-    match prune::finish(&project.path, remote, &merged, true) {
+    let _ = git(&main, &["fetch", "-q", "--prune", remote]);
+    match prune::finish(&main, remote, &merged, true) {
         Ok(_) => {}
         Err(error) => eprintln!(
             "warning: merged, but could not delete {}: {error}",
@@ -121,6 +122,16 @@ fn stop_reason(failures: &str, ci: &str, held: &[Held], allowed: &[String]) -> R
         ));
     }
     Ok(())
+}
+
+fn main_checkout(path: &Path) -> PathBuf {
+    git(
+        path,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()
+    .and_then(|common| Path::new(common.trim()).parent().map(Path::to_path_buf))
+    .unwrap_or_else(|| path.to_path_buf())
 }
 
 fn remove_worktree(root: &Path, branch: &str) {
