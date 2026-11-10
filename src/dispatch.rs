@@ -15,7 +15,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     };
     let number = ship::issue_number(&project.tracker.key_prefix, id)?;
     let (title, description) = issue::fetch(&project.tracker, id)?;
-    let branch = ship::branch_name(&project.ship, number, &title);
+    let branch = ship::branch_name(&project.ship, Some(number), &title);
     let work = cache_dir(project).join("work");
     std::fs::create_dir_all(&work).map_err(|error| error.to_string())?;
     let tree = work.join(&branch);

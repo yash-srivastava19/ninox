@@ -12,16 +12,20 @@ const SLUG_WORDS: usize = 6;
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let prefix = &project.tracker.key_prefix;
-    let [issue, subject] = args else {
-        return Err(format!(
-            "usage: ninox {} ship {prefix}-n \"type(scope): message\"",
-            project.name
-        ));
+    let (issue, subject) = match args {
+        [issue, subject] => (Some(issue), subject),
+        [subject] => (None, subject),
+        _ => {
+            return Err(format!(
+                "usage: ninox {} ship [{prefix}-n] \"type(scope): message\"",
+                project.name
+            ));
+        }
     };
-    let number = issue_number(prefix, issue)?;
+    let number = issue.map(|id| issue_number(prefix, id)).transpose()?;
     let ship = &project.ship;
     validate_subject(&ship.commit_scopes, subject)?;
-    let title = format!("{subject} ({issue})");
+    let title = issue.map_or_else(|| subject.to_string(), |id| format!("{subject} ({id})"));
 
     let root = project.path.as_path();
     let branch = current_branch(root)?;
@@ -57,7 +61,11 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
     let url = match forge::pr_url(project, &target)? {
         Some(url) => url,
-        None => forge::create_pr(project, &title, &body(ship, issue, subject))?,
+        None => forge::create_pr(
+            project,
+            &title,
+            &body(ship, issue.map_or("none", |id| id.as_str()), subject),
+        )?,
     };
     println!("{url}");
     Ok(())
@@ -294,7 +302,7 @@ fn validate_subject(scopes: &[String], subject: &str) -> Result<(), String> {
     }
 }
 
-pub fn branch_name(ship: &Ship, number: u32, subject: &str) -> String {
+pub fn branch_name(ship: &Ship, number: Option<u32>, subject: &str) -> String {
     let message = subject
         .split_once(": ")
         .map_or(subject, |(_, message)| message);
@@ -304,9 +312,14 @@ pub fn branch_name(ship: &Ship, number: u32, subject: &str) -> String {
         .take(SLUG_WORDS)
         .map(str::to_lowercase)
         .collect();
-    ship.branch_format
-        .replace("{n}", &number.to_string())
-        .replace("{slug}", &words.join("-"))
+    let slug = words.join("-");
+    match number {
+        Some(number) => ship
+            .branch_format
+            .replace("{n}", &number.to_string())
+            .replace("{slug}", &slug),
+        None => slug,
+    }
 }
 
 fn body(ship: &Ship, issue: &str, subject: &str) -> String {
