@@ -13,6 +13,7 @@ pub struct Project {
     pub tracker: Tracker,
     pub private: BTreeMap<String, PathBuf>,
     pub docs: Docs,
+    pub review: Review,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +78,31 @@ fn resolve(base: &Path, path: &Path) -> PathBuf {
     } else {
         base.join(path)
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Review {
+    pub gates: Vec<ReviewGate>,
+    pub watch: Vec<Watch>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReviewGate {
+    pub name: String,
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub pr_text: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Watch {
+    pub name: String,
+    pub prefix: String,
+    pub suffix: String,
+    pub section: Option<String>,
+    pub flag: String,
 }
 
 #[cfg(test)]

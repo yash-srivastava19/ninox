@@ -33,6 +33,32 @@ pr_body = """Linear issue: {issue}
 - [ ] Golden files read, not just accepted
 """
 
+[review]
+
+[[review.gates]]
+name = "check"
+command = ["./x", "check"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+
+[[review.gates]]
+name = "lint"
+command = ["./x", "lint"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+pr_text = true
+
+[[review.watch]]
+name = "run output of existing goldens"
+prefix = "compiler/tests/cases/"
+suffix = ".expected"
+section = "run"
+flag = "--run-changes-ok"
+
+[[review.watch]]
+name = "emit-c of existing goldens"
+prefix = "compiler/tests/cases/"
+suffix = ".expected"
+flag = "--goldens-ok"
+
 [tracker]
 kind = "linear"
 team = "Ruru-core"

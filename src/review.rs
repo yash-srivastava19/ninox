@@ -1,0 +1,374 @@
+use std::path::{Path, PathBuf};
+
+use crate::config::{Project, Watch};
+use crate::forge;
+use crate::git::git;
+use crate::pr;
+use crate::run;
+
+enum Gate {
+    Pass,
+    Fail(String),
+    Skipped,
+}
+
+pub struct Held {
+    pub name: String,
+    pub flag: String,
+    pub files: Vec<String>,
+}
+
+pub struct Assessment {
+    pub title: String,
+    pub branch: String,
+    pub ci: &'static str,
+    pub held: Vec<Held>,
+    pub report: String,
+    pub failures: String,
+}
+
+pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
+    let number: u32 = match args {
+        [number] => number.parse().ok(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("usage: ninox {} review N", project.name))?;
+    let assessment = assess(project, number)?;
+    println!("{}", assessment.report);
+    if assessment.failures.is_empty() {
+        Ok(())
+    } else {
+        Err(assessment.failures)
+    }
+}
+
+pub fn cache_dir(project: &Project) -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join(".cache/ninox").join(&project.name)
+}
+
+pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
+    let root = project.path.as_path();
+    let (remote, branch) = project.base.split_once('/').unwrap_or(("origin", "main"));
+    let view = forge::view_pr(project, number)?;
+    let title = view["title"].as_str().unwrap_or_default();
+    let body = view["body"].as_str().unwrap_or_default();
+    git(root, &["fetch", "-q", remote, branch])?;
+    git(
+        root,
+        &["fetch", "-q", remote, &format!("pull/{number}/head")],
+    )?;
+    let head = git(root, &["rev-parse", "FETCH_HEAD"])?;
+
+    let tree = Worktree::add(project, number)?;
+    let conflicts = merge(tree.path(), head.trim())?;
+    let mut gates = Vec::new();
+    for gate in &project.review.gates {
+        let outcome = if conflicts.is_empty() {
+            run_gate(project, tree.path(), gate, title, body)?
+        } else {
+            Gate::Skipped
+        };
+        gates.push((gate.name.as_str(), outcome));
+    }
+    let held = held_files(project, tree.path())?;
+
+    let ci = pr::ci_state(&view["statusCheckRollup"]);
+    let mut report = vec![verdict(&view, number, &conflicts, &gates, ci)];
+    for held in &held {
+        report.push(format!("{}\n{}", held.name, held.files.join("\n")));
+    }
+    let changed: Vec<String> = held.iter().flat_map(|h| h.files.clone()).collect();
+    if !changed.is_empty() {
+        report.push(changed_diff(tree.path(), &changed)?);
+    }
+    Ok(Assessment {
+        title: title.to_string(),
+        branch: view["headRefName"].as_str().unwrap_or_default().to_string(),
+        ci,
+        failures: failure_details(&conflicts, &gates),
+        held,
+        report: report.join("\n"),
+    })
+}
+
+fn run_gate(
+    project: &Project,
+    tree: &Path,
+    gate: &crate::config::ReviewGate,
+    title: &str,
+    body: &str,
+) -> Result<Gate, String> {
+    let cache = cache_dir(project).join("review");
+    let cache = cache.to_string_lossy();
+    let mut vars: Vec<(String, String)> = gate
+        .env
+        .iter()
+        .map(|(key, value)| {
+            let value = value
+                .replace("{cache}", &cache)
+                .replace("{base}", &project.base);
+            (key.clone(), value)
+        })
+        .collect();
+    if gate.pr_text {
+        vars.push(("PR_TITLE".to_string(), title.to_string()));
+        vars.push(("PR_BODY".to_string(), body.to_string()));
+    }
+    let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (program, args) = gate.command.split_first().ok_or("empty gate command")?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let outcome = run::capture_with_env(program, &args, tree, &vars)?;
+    Ok(if outcome.ok {
+        Gate::Pass
+    } else {
+        Gate::Fail(run::salient(&outcome.output))
+    })
+}
+
+struct Worktree {
+    root: PathBuf,
+    path: PathBuf,
+}
+
+impl Worktree {
+    fn add(project: &Project, number: u32) -> Result<Self, String> {
+        let tree = Worktree {
+            root: project.path.clone(),
+            path: cache_dir(project).join(format!("tree-{number}")),
+        };
+        tree.remove();
+        let location = tree.path.to_string_lossy().into_owned();
+        git(
+            &tree.root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                &location,
+                &project.base,
+            ],
+        )?;
+        Ok(tree)
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn remove(&self) {
+        let location = self.path.to_string_lossy().into_owned();
+        let _ = run::capture(
+            "git",
+            &["worktree", "remove", "--force", &location],
+            &self.root,
+        );
+        let _ = std::fs::remove_dir_all(&self.path);
+        let _ = run::capture("git", &["worktree", "prune"], &self.root);
+    }
+}
+
+impl Drop for Worktree {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+fn merge(tree: &Path, head: &str) -> Result<Vec<String>, String> {
+    let merged = run::capture("git", &["merge", "--no-commit", "--no-ff", head], tree)?;
+    if merged.ok {
+        return Ok(Vec::new());
+    }
+    let unmerged = git(tree, &["diff", "--name-only", "--diff-filter=U"])?;
+    let files: Vec<String> = unmerged.lines().map(str::to_string).collect();
+    if files.is_empty() {
+        return Err(format!(
+            "git merge failed\n{}",
+            run::salient(&merged.output)
+        ));
+    }
+    Ok(files)
+}
+
+fn held_files(project: &Project, tree: &Path) -> Result<Vec<Held>, String> {
+    let status = git(tree, &["diff", "--cached", "--name-status", "HEAD"])?;
+    Ok(classify(&project.review.watch, &status, |path| {
+        let old = git(tree, &["show", &format!("HEAD:{path}")]).ok()?;
+        let new = git(tree, &["show", &format!(":{path}")]).ok()?;
+        Some((old, new))
+    }))
+}
+
+fn classify(
+    watches: &[Watch],
+    name_status: &str,
+    versions: impl Fn(&str) -> Option<(String, String)>,
+) -> Vec<Held> {
+    let mut held: Vec<Held> = watches
+        .iter()
+        .map(|watch| Held {
+            name: watch.name.clone(),
+            flag: watch.flag.clone(),
+            files: Vec::new(),
+        })
+        .collect();
+    for line in name_status.lines() {
+        let mut fields = line.split('\t');
+        let (Some(status), Some(path)) = (fields.next(), fields.next_back()) else {
+            continue;
+        };
+        if status.starts_with('A') {
+            continue;
+        }
+        let claimed = watches.iter().position(|watch| {
+            path.starts_with(&watch.prefix)
+                && path.ends_with(&watch.suffix)
+                && changed(watch, status, path, &versions)
+        });
+        if let Some(index) = claimed {
+            held[index].files.push(path.to_string());
+        }
+    }
+    held.retain(|held| !held.files.is_empty());
+    held
+}
+
+fn changed(
+    watch: &Watch,
+    status: &str,
+    path: &str,
+    versions: &impl Fn(&str) -> Option<(String, String)>,
+) -> bool {
+    let Some(section) = &watch.section else {
+        return true;
+    };
+    match versions(path).filter(|_| status == "M") {
+        Some((old, new)) => self::section(&old, section) != self::section(&new, section),
+        None => true,
+    }
+}
+
+fn section(golden: &str, name: &str) -> Option<String> {
+    let wanted = format!("== {name} ==");
+    let mut body: Option<String> = None;
+    let mut inside = false;
+    for line in golden.split_inclusive('\n') {
+        let text = line.trim_end();
+        if text.len() > 6 && text.starts_with("== ") && text.ends_with(" ==") {
+            inside = text == wanted;
+            if inside {
+                body = Some(String::new());
+            }
+        } else if inside && let Some(body) = &mut body {
+            body.push_str(line);
+        }
+    }
+    body
+}
+
+fn changed_diff(tree: &Path, paths: &[String]) -> Result<String, String> {
+    let mut args = vec!["diff", "--cached", "--no-color", "-U1", "HEAD", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    git(tree, &args)
+}
+
+fn verdict(
+    view: &serde_json::Value,
+    number: u32,
+    conflicts: &[String],
+    gates: &[(&str, Gate)],
+    ci: &str,
+) -> String {
+    let state = |gate: &Gate| match gate {
+        Gate::Pass => "pass",
+        Gate::Fail(_) => "FAIL",
+        Gate::Skipped => "skipped",
+    };
+    let merge = if conflicts.is_empty() {
+        "clean".to_string()
+    } else {
+        format!("CONFLICT {}", conflicts.join(", "))
+    };
+    let mut parts = vec![format!("merge {merge}")];
+    parts.extend(
+        gates
+            .iter()
+            .map(|(name, gate)| format!("{name} {}", state(gate))),
+    );
+    parts.push(format!("ci {ci}"));
+    format!(
+        "#{} {} (+{} -{}, {} files)\n{}",
+        view["number"].as_u64().unwrap_or(number.into()),
+        view["title"].as_str().unwrap_or_default(),
+        view["additions"].as_u64().unwrap_or_default(),
+        view["deletions"].as_u64().unwrap_or_default(),
+        view["files"].as_array().map_or(0, Vec::len),
+        parts.join(" | ")
+    )
+}
+
+fn failure_details(conflicts: &[String], gates: &[(&str, Gate)]) -> String {
+    let mut details = Vec::new();
+    if !conflicts.is_empty() {
+        details.push(format!("CONFLICT\n{}", conflicts.join("\n")));
+    }
+    for (name, gate) in gates {
+        if let Gate::Fail(text) = gate {
+            details.push(format!("FAIL {name}\n{text}"));
+        }
+    }
+    details.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify, section};
+    use crate::config::Watch;
+
+    fn watches() -> Vec<Watch> {
+        let make = |name: &str, section: Option<&str>, flag: &str| Watch {
+            name: name.to_string(),
+            prefix: "cases/".to_string(),
+            suffix: ".expected".to_string(),
+            section: section.map(String::from),
+            flag: flag.to_string(),
+        };
+        vec![
+            make("run", Some("run"), "--run-changes-ok"),
+            make("emit", None, "--goldens-ok"),
+        ]
+    }
+
+    #[test]
+    fn reads_a_named_section() {
+        let golden = "== emit ==\nc\n== run ==\nout\n";
+        assert_eq!(section(golden, "run").as_deref(), Some("out\n"));
+        assert_eq!(section(golden, "none"), None);
+    }
+
+    #[test]
+    fn a_changed_run_section_is_held_under_run_and_the_rest_under_emit() {
+        let status =
+            "A\tcases/new.expected\nM\tcases/r.expected\nM\tcases/e.expected\nM\tsrc/lib.rs\n";
+        let held = classify(&watches(), status, |path| {
+            Some(if path.contains("/r.") {
+                ("== run ==\na\n".to_string(), "== run ==\nb\n".to_string())
+            } else {
+                (
+                    "== emit ==\na\n== run ==\nx\n".to_string(),
+                    "== emit ==\nb\n== run ==\nx\n".to_string(),
+                )
+            })
+        });
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[0].files, ["cases/r.expected"]);
+        assert_eq!(held[1].files, ["cases/e.expected"]);
+    }
+
+    #[test]
+    fn a_deleted_watched_file_counts_as_a_run_change() {
+        let held = classify(&watches(), "D\tcases/gone.expected\n", |_| None);
+        assert_eq!(held[0].files, ["cases/gone.expected"]);
+    }
+}

@@ -1,5 +1,6 @@
 use crate::config::Project;
 use crate::run;
+use serde_json::Value;
 
 pub fn pr_url(project: &Project, branch: &str) -> Result<Option<String>, String> {
     let view = run::capture(
@@ -25,6 +26,55 @@ pub fn create_pr(project: &Project, title: &str, body: &str) -> Result<String, S
         .last()
         .unwrap_or_default()
         .to_string())
+}
+
+pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
+    let viewed = run::capture(
+        "gh",
+        &[
+            "pr",
+            "view",
+            &number.to_string(),
+            "-R",
+            &project.github,
+            "--json",
+            "number,title,headRefName,body,additions,deletions,files,statusCheckRollup",
+        ],
+        &project.path,
+    )?;
+    if !viewed.ok {
+        let reason = run::salient(&viewed.output);
+        return Err(format!(
+            "gh could not read PR {number}: {}",
+            reason.lines().next().unwrap_or("no reason given")
+        ));
+    }
+    serde_json::from_str(&viewed.output).map_err(|error| format!("unreadable gh output: {error}"))
+}
+
+pub fn squash_merge(project: &Project, number: u32, subject: &str) -> Result<(), String> {
+    let merged = run::capture(
+        "gh",
+        &[
+            "pr",
+            "merge",
+            &number.to_string(),
+            "-R",
+            &project.github,
+            "--squash",
+            "--subject",
+            subject,
+        ],
+        &project.path,
+    )?;
+    if merged.ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "gh could not merge PR {number}\n{}",
+            run::salient(&merged.output)
+        ))
+    }
 }
 
 fn existing_pr_url(view_ok: bool, output: &str) -> Option<&str> {

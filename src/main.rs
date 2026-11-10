@@ -1,7 +1,9 @@
 mod config;
 mod forge;
+mod git;
 mod issue;
 mod pr;
+mod review;
 mod run;
 mod ship;
 mod tokens;
@@ -14,6 +16,7 @@ type Handler = fn(&Project, &[String]) -> Result<(), String>;
 const COMMANDS: &[(&str, Handler)] = &[
     ("issue", issue::run),
     ("pr", pr::run),
+    ("review", review::run),
     ("ship", ship::run),
     ("tokens", tokens::run),
 ];
