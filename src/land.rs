@@ -66,6 +66,9 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             issue::move_to(tracker, &id, "Done")
                 .map_err(|error| format!("merged, but could not move {id} to Done: {error}"))?;
             println!("{id} is Done");
+            issue::archive(tracker, &id)
+                .map_err(|error| format!("{id} is Done, but archiving it failed: {error}"))?;
+            println!("{id} archived");
         }
         None => eprintln!(
             "warning: the title names no {}-n, so no issue was moved",
