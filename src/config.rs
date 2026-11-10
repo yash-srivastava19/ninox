@@ -63,7 +63,8 @@ pub fn load(name: &str) -> Result<Project, String> {
     let mut project: Project =
         toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
     let base = ninox_root();
-    project.path = resolve(&base, &project.path);
+    project.path = std::env::var_os("NINOX_PATH")
+        .map_or_else(|| resolve(&base, &project.path), PathBuf::from);
     project.docs.path = resolve(&base, &project.docs.path);
     project.builder.brief = resolve(&base, &project.builder.brief);
     for path in project.private.values_mut() {
