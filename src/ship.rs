@@ -340,7 +340,6 @@ mod tests {
             uncounted_prefix: CASES.to_string(),
             commit_scopes: scopes(),
             branch_format: "rur-{n}-{slug}".to_string(),
-            merge: "squash".to_string(),
             gates: vec!["check".to_string()],
             pr_body: String::new(),
         }

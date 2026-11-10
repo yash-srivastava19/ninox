@@ -22,14 +22,12 @@ pub struct Ship {
     pub uncounted_prefix: String,
     pub commit_scopes: Vec<String>,
     pub branch_format: String,
-    pub merge: String,
     pub gates: Vec<String>,
     pub pr_body: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Tracker {
-    pub kind: String,
     pub team: String,
     pub project: String,
     pub key_prefix: String,

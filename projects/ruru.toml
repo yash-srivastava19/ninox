@@ -13,7 +13,6 @@ line_limit = 600
 uncounted_prefix = "compiler/tests/cases/"
 commit_scopes = ["lexer", "parser", "check", "emit", "runtime", "stdlib", "cli", "editors", "ci"]
 branch_format = "rur-{n}-{slug}"
-merge = "squash"
 gates = ["check"]
 pr_body = """Linear issue: {issue}
 
@@ -60,7 +59,6 @@ suffix = ".expected"
 flag = "--goldens-ok"
 
 [tracker]
-kind = "linear"
 team = "Ruru-core"
 project = "ruru-engineering"
 key_prefix = "RUR"

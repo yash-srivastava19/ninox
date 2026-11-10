@@ -1,0 +1,195 @@
+use std::path::{Path, PathBuf};
+
+use crate::config::Project;
+use crate::forge;
+use crate::git::git;
+use crate::issue;
+use crate::review::{self, Held};
+use crate::run;
+
+const KEEP_OPEN: &str = "--keep-open";
+
+struct Flags {
+    number: u32,
+    allowed: Vec<String>,
+    keep_open: bool,
+}
+
+pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
+    let known: Vec<&str> = project
+        .review
+        .watch
+        .iter()
+        .map(|watch| watch.flag.as_str())
+        .collect();
+    let Flags {
+        number,
+        allowed,
+        keep_open,
+    } = parse_args(project, &known, args)?;
+
+    let assessment = review::assess(project, number)?;
+    println!("{}", assessment.report);
+    stop_reason(
+        &assessment.failures,
+        assessment.ci,
+        &assessment.held,
+        &allowed,
+    )?;
+
+    forge::squash_merge(project, number, &assessment.title)?;
+    println!("merged #{number}");
+
+    remove_worktree(&project.path, &assessment.branch);
+    let tracker = &project.tracker;
+    match issue::in_title(&tracker.key_prefix, &assessment.title) {
+        Some(id) if keep_open => println!("{id} stays open"),
+        Some(id) => {
+            issue::move_to(tracker, &id, "Done")
+                .map_err(|error| format!("merged, but could not move {id} to Done: {error}"))?;
+            println!("{id} is Done");
+        }
+        None => eprintln!(
+            "warning: the title names no {}-n, so no issue was moved",
+            tracker.key_prefix
+        ),
+    }
+    Ok(())
+}
+
+fn parse_args(project: &Project, known: &[&str], args: &[String]) -> Result<Flags, String> {
+    let usage = || {
+        format!(
+            "usage: ninox {} land N {}",
+            project.name,
+            known
+                .iter()
+                .chain(&[KEEP_OPEN])
+                .map(|flag| format!("[{flag}]"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+    };
+    let numbers: Vec<&String> = args
+        .iter()
+        .filter(|arg| arg.as_str() != KEEP_OPEN && !known.contains(&arg.as_str()))
+        .collect();
+    let [number] = numbers.as_slice() else {
+        return Err(usage());
+    };
+    Ok(Flags {
+        number: number.parse().map_err(|_| usage())?,
+        allowed: known
+            .iter()
+            .filter(|flag| args.iter().any(|arg| arg == **flag))
+            .map(|flag| flag.to_string())
+            .collect(),
+        keep_open: args.iter().any(|arg| arg == KEEP_OPEN),
+    })
+}
+
+fn stop_reason(failures: &str, ci: &str, held: &[Held], allowed: &[String]) -> Result<(), String> {
+    if !failures.is_empty() {
+        return Err(failures.to_string());
+    }
+    if !matches!(ci, "pass" | "none") {
+        return Err(format!("ci is {ci}, not landing"));
+    }
+    if let Some(held) = held.iter().find(|held| !allowed.contains(&held.flag)) {
+        return Err(format!(
+            "{} changed, rerun with {} if intended\n{}",
+            held.name,
+            held.flag,
+            held.files.join("\n")
+        ));
+    }
+    Ok(())
+}
+
+fn remove_worktree(root: &Path, branch: &str) {
+    let Ok(listed) = git(root, &["worktree", "list", "--porcelain"]) else {
+        return;
+    };
+    let Some(path) = worktree_for_branch(&listed, branch) else {
+        return;
+    };
+    let location = path.to_string_lossy().into_owned();
+    match run::capture("git", &["worktree", "remove", &location], root) {
+        Ok(outcome) if outcome.ok => println!("removed worktree {location}"),
+        Ok(outcome) => eprintln!(
+            "warning: could not remove worktree {location}: {}",
+            run::salient(&outcome.output).lines().next().unwrap_or("")
+        ),
+        Err(error) => eprintln!("warning: could not remove worktree {location}: {error}"),
+    }
+}
+
+fn worktree_for_branch(porcelain: &str, branch: &str) -> Option<PathBuf> {
+    let wanted = format!("branch refs/heads/{branch}");
+    porcelain.split("\n\n").skip(1).find_map(|block| {
+        let mut lines = block.lines();
+        let path = lines.next()?.strip_prefix("worktree ")?;
+        (!branch.is_empty() && lines.any(|line| line == wanted)).then(|| PathBuf::from(path))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{stop_reason, worktree_for_branch};
+    use crate::review::Held;
+
+    fn held(flag: &str) -> Vec<Held> {
+        vec![Held {
+            name: "emit".to_string(),
+            flag: flag.to_string(),
+            files: vec!["cases/a.expected".to_string()],
+        }]
+    }
+
+    #[test]
+    fn a_failed_gate_stops_with_its_details() {
+        let stop = stop_reason("FAIL lint\nboom", "pass", &[], &[]);
+        assert_eq!(stop, Err("FAIL lint\nboom".to_string()));
+    }
+
+    #[test]
+    fn a_held_change_stops_unless_its_own_flag_is_given() {
+        let stop = stop_reason("", "pass", &held("--goldens-ok"), &[]).unwrap_err();
+        assert!(stop.contains("--goldens-ok") && stop.contains("a.expected"));
+        let other = ["--run-changes-ok".to_string()];
+        assert!(stop_reason("", "pass", &held("--goldens-ok"), &other).is_err());
+        let own = ["--goldens-ok".to_string()];
+        assert_eq!(stop_reason("", "pass", &held("--goldens-ok"), &own), Ok(()));
+    }
+
+    #[test]
+    fn a_clean_pr_lands_and_ci_none_does_not_block() {
+        assert_eq!(stop_reason("", "pass", &[], &[]), Ok(()));
+        assert_eq!(stop_reason("", "none", &[], &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_failing_or_pending_ci_stops() {
+        assert!(stop_reason("", "fail", &[], &[]).is_err());
+        assert!(stop_reason("", "pending", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn finds_the_worktree_holding_a_branch() {
+        let listed = "worktree /r\nHEAD a\nbranch refs/heads/main\n\nworktree /r/w\nHEAD b\nbranch refs/heads/feat-x\n\nworktree /r/d\nHEAD c\ndetached\n";
+        assert_eq!(
+            worktree_for_branch(listed, "feat-x").as_deref(),
+            Some(Path::new("/r/w"))
+        );
+        assert_eq!(worktree_for_branch(listed, "feat"), None);
+        assert_eq!(worktree_for_branch(listed, ""), None);
+    }
+
+    #[test]
+    fn skips_the_main_working_tree_even_on_its_branch() {
+        let listed = "worktree /r\nHEAD a\nbranch refs/heads/feat-x\n\nworktree /r/w\nHEAD b\nbranch refs/heads/other\n";
+        assert_eq!(worktree_for_branch(listed, "feat-x"), None);
+    }
+}
