@@ -15,8 +15,13 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         ["new", title, rest @ ..] if !title.starts_with('-') => create(tracker, &key, title, rest),
         ["comment", id, text] => comment(&key, id, text),
         ["state", id, state] => set_state(&key, id, state),
+        ["show", id] => {
+            let (title, _) = fetch(tracker, id)?;
+            println!("{id} {title}");
+            Ok(())
+        }
         _ => Err(format!(
-            "usage: ninox {} issue new <title> [body] [--label name]... | comment {p}-n <text> | state {p}-n <state>",
+            "usage: ninox {} issue new <title> [body] [--label name]... | comment {p}-n <text> | state {p}-n <state> | show {p}-n",
             project.name,
             p = tracker.key_prefix
         )),
