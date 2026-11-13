@@ -13,6 +13,9 @@ struct Session {
     newest: Option<SystemTime>,
     calls: u64,
     context: u64,
+    fresh: u64,
+    cache_read: u64,
+    cache_write: u64,
     output: u64,
 }
 
@@ -58,8 +61,13 @@ fn transcript_root() -> Result<PathBuf, String> {
 fn line(name: &str, session: &Session) -> String {
     let average = session.context.checked_div(session.calls).unwrap_or(0);
     format!(
-        "{name:<28} calls {:>5}  avg context {:>8}  in {:>12}  out {:>9}",
-        session.calls, average, session.context, session.output
+        "{name:<28} calls {:>5}  avg context {:>8}  input {:>8}  cache read {:>12}  cache write {:>10}  out {:>9}",
+        session.calls,
+        average,
+        session.fresh,
+        session.cache_read,
+        session.cache_write,
+        session.output
     )
 }
 
@@ -116,6 +124,9 @@ fn add_transcript(session: &mut Session, text: &str, seen_calls: &mut HashSet<St
         }
         let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
         session.calls += 1;
+        session.fresh += tokens("input_tokens");
+        session.cache_read += tokens("cache_read_input_tokens");
+        session.cache_write += tokens("cache_creation_input_tokens");
         session.context += tokens("input_tokens")
             + tokens("cache_read_input_tokens")
             + tokens("cache_creation_input_tokens");
@@ -218,6 +229,10 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(count, 2);
         assert_eq!(total.context, 2 + 100 + 50);
+        assert_eq!(
+            (total.fresh, total.cache_read, total.cache_write),
+            (2, 150, 0)
+        );
         assert_eq!(total.output, 10);
     }
 
