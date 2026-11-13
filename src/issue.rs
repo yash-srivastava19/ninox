@@ -16,8 +16,11 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         ["comment", id, text] => comment(&key, id, text),
         ["state", id, state] => set_state(&key, id, state),
         ["show", id] => {
-            let (title, _) = fetch(tracker, id)?;
+            let (title, description) = fetch(tracker, id)?;
             println!("{id} {title}");
+            if !description.is_empty() {
+                println!("\n{description}");
+            }
             Ok(())
         }
         _ => Err(format!(
