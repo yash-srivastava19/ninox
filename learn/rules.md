@@ -31,3 +31,9 @@ Happened: ruru #131, four builder rounds (about 355k tokens) for an error-messag
 Rule: A full verifier pass for checker, emitter and runtime changes; a short pass for hint text, docs or parser-only error wording; none for changes that only touch golden text.
 Check: the ship step records which pass ran.
 Happened: the cost trend in metrics/scorecard.md.
+
+## Never branch on a diagnostic's message text
+
+Rule: Never decide anything from a Diagnostic's message text (`.message.starts_with(`, `.ends_with(`, `== CONSTANT`); give the diagnostic a typed cause and decide from that.
+Check: ruru lint rule `message-text-branch` fails an added line under compiler/src that branches on `.message`; tests that assert a message are allowed.
+Happened: ruru #133, `body::refined` rewrote errors by matching their wording, so rewording a message would have silently broken it; the lead found the same pattern in parser.rs.
