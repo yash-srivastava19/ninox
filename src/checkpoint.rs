@@ -16,7 +16,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         }
     };
     let fork = git(&tree, &["merge-base", "HEAD", &project.base])?;
-    let touched = touched(&tree, fork.trim())?;
+    let touched = counted(touched(&tree, fork.trim())?, &project.ship.uncounted_prefix);
     let limit = project.builder.max_files;
     if touched.len() > limit {
         return Err(format!(
@@ -38,6 +38,13 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn counted(files: BTreeSet<String>, uncounted_prefix: &str) -> BTreeSet<String> {
+    files
+        .into_iter()
+        .filter(|file| !file.starts_with(uncounted_prefix))
+        .collect()
+}
+
 fn touched(tree: &Path, fork: &str) -> Result<BTreeSet<String>, String> {
     let mut files = BTreeSet::new();
     for args in [
@@ -51,7 +58,7 @@ fn touched(tree: &Path, fork: &str) -> Result<BTreeSet<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::touched;
+    use super::{counted, touched};
     use std::process::Command;
 
     #[test]
@@ -73,5 +80,15 @@ mod tests {
         let found = touched(&dir, "HEAD").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn golden_case_files_do_not_count_toward_the_cap() {
+        let files = ["src/a.rs", "tests/cases/x.rur", "tests/cases/x.expected"]
+            .map(String::from)
+            .into_iter()
+            .collect();
+        let found = counted(files, "tests/cases/");
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["src/a.rs"]);
     }
 }
