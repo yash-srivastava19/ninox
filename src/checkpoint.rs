@@ -5,17 +5,22 @@ use crate::config::Project;
 use crate::git::git;
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
-    let tree = match args {
+    let check_only = args.iter().any(|arg| arg == "--check");
+    let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--check").collect();
+    let tree = match paths.as_slice() {
         [] => std::env::current_dir().map_err(|error| error.to_string())?,
-        [path] => Path::new(path).to_path_buf(),
+        [path] => Path::new(path.as_str()).to_path_buf(),
         _ => {
             return Err(format!(
-                "usage: ninox {} checkpoint [worktree]",
+                "usage: ninox {} checkpoint [--check] [worktree]",
                 project.name
             ));
         }
     };
     let fork = git(&tree, &["merge-base", "HEAD", &project.base])?;
+    if check_only {
+        return verify_clean(&tree, &project.base);
+    }
     let touched = counted(touched(&tree, fork.trim())?, &project.ship.uncounted_prefix);
     let limit = project.builder.max_files;
     if touched.len() > limit {
@@ -35,7 +40,26 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     }
     git(&tree, &["commit", "-q", "-m", "wip: checkpoint"])?;
     println!("checkpointed, {} files touched", touched.len());
-    Ok(())
+    verify_clean(&tree, &project.base)
+}
+
+fn verify_clean(tree: &Path, base: &str) -> Result<(), String> {
+    let status = git(tree, &["status", "--short"])?;
+    let ahead = git(tree, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+    clean_verdict(&status, ahead.trim().parse().unwrap_or(0)).map(|verdict| println!("{verdict}"))
+}
+
+fn clean_verdict(status: &str, ahead: usize) -> Result<String, String> {
+    if !status.trim().is_empty() {
+        return Err(format!(
+            "not clean, uncommitted work does not count as shipped\n{}",
+            status.trim_end()
+        ));
+    }
+    if ahead == 0 {
+        return Err("not clean, no commit ahead of the base".to_string());
+    }
+    Ok(format!("clean, {ahead} commits ahead"))
 }
 
 fn counted(files: BTreeSet<String>, uncounted_prefix: &str) -> BTreeSet<String> {
@@ -58,7 +82,7 @@ fn touched(tree: &Path, fork: &str) -> Result<BTreeSet<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{counted, touched};
+    use super::{clean_verdict, counted, touched};
     use std::process::Command;
 
     #[test]
@@ -90,5 +114,13 @@ mod tests {
             .collect();
         let found = counted(files, "tests/cases/");
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["src/a.rs"]);
+    }
+
+    #[test]
+    fn a_dirty_tree_or_no_commit_is_not_a_handoff() {
+        let staged = clean_verdict("M  src/a.rs\n?? new.rs\n", 3).unwrap_err();
+        assert!(staged.contains("not clean") && staged.contains("src/a.rs"));
+        assert!(clean_verdict("", 0).unwrap_err().contains("no commit"));
+        assert_eq!(clean_verdict("", 2).unwrap(), "clean, 2 commits ahead");
     }
 }

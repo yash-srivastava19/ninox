@@ -1,0 +1,33 @@
+# Rules learned from mistakes
+
+Each entry is a rule, the check that would have caught the mistake, and where it happened. Dispatch puts every `Rule:` line into the builder prompt. A rule without a check is a request, so add the check when one is possible.
+
+## Never search generated output
+
+Rule: Decide from the checked tree, never by searching the emitted C text (`.contains(` or `.find(` on emitted code).
+Check: ruru lint rule `emitted-c-search`, scoped to compiler/src/emit_c*, fails the line that did it in #131.
+Happened: ruru #131, `shown_parameter` tested `RURU_TAKE(<param>)` in the emitted condition.
+
+## Shipped means committed
+
+Rule: Work counts as shipped only when it is committed. Run `ninox <project> checkpoint --check` last and quote its output with `git status --short` and `git log --oneline -3` in the handoff; a dirty tree or no commit is not a handoff.
+Check: `checkpoint --check` fails on any uncommitted file or when the branch has no commit ahead of the base; `checkpoint` itself fails if the tree is still dirty after its commit.
+Happened: RUR-289 part 1, a builder reported done with 16 files staged and uncommitted.
+
+## Fix the cause on the second repeat
+
+Rule: When a kind of bug shows up a second time, fix the cause (one rule in one place), not the shape that was reported.
+Check: after the second find, the ticket's done-when says "one definition of the rule" and the verifier greps for a second definition; an exhaustive match with no `_ =>` makes a new case force a decision.
+Happened: RUR-210, RUR-284 and RUR-286 each patched one more shape of "a type still holds a type parameter"; RUR-288 replaced them with `Type::parts`.
+
+## Two fix rounds, then ask
+
+Rule: At most two fix rounds on a ticket. On a third, stop and ask the lead "narrow or continue?" before spending more.
+Check: the builder prompt states it; the lead sees the round count in each handoff.
+Happened: ruru #131, four builder rounds (about 355k tokens) for an error-message feature.
+
+## Match the verifier to the risk
+
+Rule: A full verifier pass for checker, emitter and runtime changes; a short pass for hint text, docs or parser-only error wording; none for changes that only touch golden text.
+Check: the ship step records which pass ran.
+Happened: the cost trend in metrics/scorecard.md.
