@@ -41,6 +41,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
 fn render(project: &Project, id: &str, title: &str, description: &str, tree: &Path) -> String {
     let template = include_str!("../agents/builder.md");
+    let rules = rule_lines(include_str!("../learn/rules.md"));
     let builder = &project.builder;
     template
         .replace("{issue}", id)
@@ -51,6 +52,16 @@ fn render(project: &Project, id: &str, title: &str, description: &str, tree: &Pa
         .replace("{max_files}", &builder.max_files.to_string())
         .replace("{max_turns}", &builder.max_turns.to_string())
         .replace("{worktree}", &tree.to_string_lossy())
+        .replace("{rules}", &rules)
+}
+
+pub fn rule_lines(rules: &str) -> String {
+    rules
+        .lines()
+        .filter_map(|line| line.strip_prefix("Rule: "))
+        .map(|rule| format!("- {rule}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -66,5 +77,13 @@ mod tests {
         assert!(prompt.contains("RUR-9: Do x") && prompt.contains("Details"));
         assert!(prompt.contains("at most 25 files") && prompt.contains("/w/rur-9"));
         assert!(!prompt.contains('{'), "{prompt}");
+        assert!(prompt.contains("emitted C text") && prompt.contains("checkpoint --check"));
+    }
+
+    #[test]
+    fn only_the_rule_lines_reach_the_prompt() {
+        let found =
+            super::rule_lines("# t\n\n## a\n\nRule: one\nCheck: x\nHappened: y\n\nRule: two\n");
+        assert_eq!(found, "- one\n- two");
     }
 }
