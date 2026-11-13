@@ -14,7 +14,6 @@ struct Session {
     calls: u64,
     context: u64,
     output: u64,
-    mentions_issue: bool,
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
@@ -28,24 +27,19 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             ));
         }
     };
-    let mut sessions = read_sessions(&transcript_root()?, &project.name, issue);
-    sessions.sort_by_key(|session| std::cmp::Reverse(session.newest));
+    let root = transcript_root()?;
     match issue {
         None => {
+            let mut sessions = read_sessions(&root, &project.name);
+            sessions.sort_by_key(|session| std::cmp::Reverse(session.newest));
             for session in sessions.iter().take(MAX_LINES) {
                 println!("{}", line(&session.name, session));
             }
         }
         Some(issue) => {
-            let mut total = Session::default();
-            let mut count = 0;
-            for session in sessions.iter().filter(|session| session.mentions_issue) {
-                total.calls += session.calls;
-                total.context += session.context;
-                total.output += session.output;
-                count += 1;
-            }
-            println!("{}", line(&format!("{issue} ({count} sessions)"), &total));
+            let slug = format!("{}-", issue.to_lowercase());
+            let (total, count) = agent_usage(&root, &slug);
+            println!("{}", line(&format!("{issue} ({count} agents)"), &total));
         }
     }
     Ok(())
@@ -69,7 +63,7 @@ fn line(name: &str, session: &Session) -> String {
     )
 }
 
-fn read_sessions(root: &Path, project: &str, issue: Option<&str>) -> Vec<Session> {
+fn read_sessions(root: &Path, project: &str) -> Vec<Session> {
     let mut sessions: HashMap<String, Session> = HashMap::new();
     let mut seen_calls: HashSet<String> = HashSet::new();
     let projects = subdirs(root).filter(|path| {
@@ -92,19 +86,13 @@ fn read_sessions(root: &Path, project: &str, issue: Option<&str>) -> Vec<Session
             });
             let modified = fs::metadata(&file).and_then(|m| m.modified()).ok();
             session.newest = session.newest.max(modified);
-            add_transcript(session, &text, issue, &mut seen_calls);
+            add_transcript(session, &text, &mut seen_calls);
         }
     }
     sessions.into_values().collect()
 }
 
-fn add_transcript(
-    session: &mut Session,
-    text: &str,
-    issue: Option<&str>,
-    seen_calls: &mut HashSet<String>,
-) {
-    session.mentions_issue |= issue.is_some_and(|issue| mentions(text, issue));
+fn add_transcript(session: &mut Session, text: &str, seen_calls: &mut HashSet<String>) {
     for raw in text.lines() {
         let has_usage = raw.contains("\"usage\"");
         if !has_usage && !raw.contains("\"customTitle\"") {
@@ -135,11 +123,33 @@ fn add_transcript(
     }
 }
 
-fn mentions(text: &str, issue: &str) -> bool {
-    text.match_indices(issue).any(|(at, _)| {
-        let after = text.as_bytes().get(at + issue.len());
-        !after.is_some_and(u8::is_ascii_digit)
-    })
+fn agent_usage(root: &Path, slug: &str) -> (Session, usize) {
+    let mut total = Session::default();
+    let mut seen_calls: HashSet<String> = HashSet::new();
+    let mut count = 0;
+    for project in subdirs(root) {
+        let mut files = Vec::new();
+        collect_jsonl(&project, &mut files);
+        for file in files {
+            let in_subagents = file
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "subagents");
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            if in_subagents && ties_to(&text, slug) {
+                add_transcript(&mut total, &text, &mut seen_calls);
+                count += 1;
+            }
+        }
+    }
+    (total, count)
+}
+
+fn ties_to(text: &str, slug: &str) -> bool {
+    let prompt: String = text.lines().take(2).collect::<Vec<_>>().join("\n");
+    prompt.to_lowercase().contains(slug)
 }
 
 fn session_id(project: &Path, file: &Path) -> Option<String> {
@@ -165,5 +175,55 @@ fn collect_jsonl(dir: &Path, found: &mut Vec<PathBuf>) {
         } else if path.extension().is_some_and(|ext| ext == "jsonl") {
             found.push(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{agent_usage, ties_to};
+
+    fn call(id: &str, read: u64, output: u64) -> String {
+        format!(
+            r#"{{"message":{{"id":"{id}","usage":{{"input_tokens":1,"cache_read_input_tokens":{read},"cache_creation_input_tokens":0,"output_tokens":{output}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn counts_only_agents_whose_prompt_names_the_ticket_branch() {
+        let root = std::env::temp_dir().join(format!("ninox-tokens-{}", std::process::id()));
+        let subagents = root.join("-work-ninox/abc/subagents");
+        std::fs::create_dir_all(&subagents).unwrap();
+        let write = |name: &str, prompt: &str, id: &str, read: u64| {
+            let first = format!(r#"{{"message":{{"content":"{prompt}"}}}}"#);
+            std::fs::write(
+                subagents.join(name),
+                format!("{first}\n{}\n", call(id, read, 5)),
+            )
+            .unwrap();
+        };
+        write("agent-1.jsonl", "work in /w/rur-208-def-params", "m1", 100);
+        write(
+            "agent-2.jsonl",
+            "verify branch rur-208-def-params",
+            "m2",
+            50,
+        );
+        write("agent-3.jsonl", "work in /w/rur-210-tuple", "m3", 9);
+        std::fs::write(
+            root.join("-work-ninox/abc.jsonl"),
+            format!("{}\n", call("m4", 7777, 5)),
+        )
+        .unwrap();
+        let (total, count) = agent_usage(&root, "rur-208-");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(total.context, 2 + 100 + 50);
+        assert_eq!(total.output, 10);
+    }
+
+    #[test]
+    fn a_ticket_number_is_not_a_prefix_of_a_longer_one() {
+        assert!(ties_to("path rur-21-x", "rur-21-"));
+        assert!(!ties_to("path rur-210-x", "rur-21-"));
     }
 }
