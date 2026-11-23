@@ -48,6 +48,17 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn ticket_usage(issue: &str) -> Option<crate::ledger::Tokens> {
+    let slug = format!("{}-", issue.to_lowercase());
+    let (total, count) = agent_usage(&transcript_root().ok()?, &slug);
+    (count > 0).then_some(crate::ledger::Tokens {
+        input: total.fresh,
+        cache_read: total.cache_read,
+        cache_write: total.cache_write,
+        output: total.output,
+    })
+}
+
 fn is_issue(prefix: &str, text: &str) -> bool {
     text.strip_prefix(&format!("{prefix}-"))
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))

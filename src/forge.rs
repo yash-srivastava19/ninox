@@ -52,6 +52,26 @@ pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
     serde_json::from_str(&viewed.output).map_err(|error| format!("unreadable gh output: {error}"))
 }
 
+pub fn commits_after(project: &Project, base: &str, head: &str) -> Result<u32, String> {
+    let endpoint = format!("repos/{}/compare/{base}...{head}", project.github);
+    let compared = run::capture(
+        "gh",
+        &["api", &endpoint, "--jq", ".ahead_by"],
+        &project.path,
+    )?;
+    if !compared.ok {
+        return Err(format!(
+            "gh compare failed\n{}",
+            run::salient(&compared.output)
+        ));
+    }
+    compared
+        .output
+        .trim()
+        .parse()
+        .map_err(|_| format!("unreadable commit count `{}`", compared.output.trim()))
+}
+
 pub fn squash_merge(project: &Project, number: u32, subject: &str) -> Result<(), String> {
     let merged = run::capture(
         "gh",

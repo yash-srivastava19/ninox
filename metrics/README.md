@@ -3,3 +3,25 @@ A metric is any command that prints one JSON line:
     {"name": "builders_shipped_under_cap", "value": 10, "better": "higher"}
 
 `better` is `higher` or `lower`. ninox keeps no metric logic; projects list their metric commands.
+
+## Run ledger
+
+`metrics/ledger.jsonl` gets one JSON line per step, appended by `dispatch`, `review`, `ship` and `land` in the ninox checkout the binary was built from. Rows are never rewritten. `ninox <project> ledger` prints event counts and the latest `harness_version`.
+
+| Field | Meaning |
+|---|---|
+| `ts` | RFC3339 UTC time of the step |
+| `project` | project name |
+| `event` | `dispatch`, `review`, `ship` or `land` |
+| `ticket` | issue id such as `RUR-210`, or null |
+| `pr` | PR number, or null |
+| `head` | PR or branch head sha when known |
+| `harness_version` | `<hash of agents/*.md and learn/rules.md>-<ninox sha>`; null for backfill |
+| `risk_class` | `checker_emitter_runtime`, `hints_docs_parser_wording` or `golden_only`, from the paths changed against the base; null when unknown |
+| `runner` | `claude` |
+| `model` | env `NINOX_MODEL`, or null |
+| `tokens` | `input`, `cache_read`, `cache_write`, `output` summed over the ticket's agents, or null |
+| `gates` | gate name to `pass` or `fail`, on review and land rows |
+| `source` | `live` or `backfill` |
+| `finding` | backfill ship rows only: a bug caught before landing |
+| `lead_changed_commits` | land rows only: commits on the PR head after the head in the ship row, null if no ship row |
