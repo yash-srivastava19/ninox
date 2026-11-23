@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::config::{Project, Watch};
 use crate::forge;
 use crate::git::git;
+use crate::issue;
+use crate::ledger;
 use crate::pr;
 use crate::run;
 
@@ -26,6 +28,9 @@ pub struct Assessment {
     pub held: Vec<Held>,
     pub report: String,
     pub failures: String,
+    pub gates: std::collections::BTreeMap<String, String>,
+    pub risk_class: Option<String>,
+    pub ticket: Option<String>,
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
@@ -36,11 +41,26 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     .ok_or_else(|| format!("usage: ninox {} review N", project.name))?;
     let assessment = assess(project, number)?;
     println!("{}", assessment.report);
+    ledger::record(&row(project, number, &assessment));
     if assessment.failures.is_empty() {
         Ok(())
     } else {
         Err(assessment.failures)
     }
+}
+
+pub fn row(project: &Project, number: u32, assessment: &Assessment) -> ledger::Row {
+    let ticket = assessment.ticket.as_deref();
+    let mut row = ledger::new_row(
+        project,
+        "review",
+        ticket,
+        Some(number),
+        Some(&assessment.head),
+    );
+    row.risk_class = assessment.risk_class.clone();
+    row.gates = Some(assessment.gates.clone());
+    row
 }
 
 pub fn cache_dir(project: &Project) -> PathBuf {
@@ -73,6 +93,16 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         gates.push((gate.name.as_str(), outcome));
     }
     let held = held_files(project, tree.path())?;
+    let staged = git(tree.path(), &["diff", "--cached", "--name-only", "HEAD"])?;
+    let risk_class = ledger::risk_class(&project.ship, &staged.lines().collect::<Vec<_>>());
+    let recorded = gates
+        .iter()
+        .filter_map(|(name, gate)| match gate {
+            Gate::Pass => Some((name.to_string(), "pass".to_string())),
+            Gate::Fail(_) => Some((name.to_string(), "fail".to_string())),
+            Gate::Skipped => None,
+        })
+        .collect();
 
     let ci = pr::ci_state(&view["statusCheckRollup"]);
     let mut report = vec![verdict(&view, number, &conflicts, &gates, ci)];
@@ -90,6 +120,9 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         ci,
         failures: failure_details(&conflicts, &gates),
         held,
+        gates: recorded,
+        risk_class,
+        ticket: issue::in_title(&project.tracker.key_prefix, title),
         report: report.join("\n"),
     })
 }
