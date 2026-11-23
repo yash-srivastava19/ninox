@@ -18,6 +18,12 @@ pub fn capture_with_env(
     dir: &Path,
     env: &[(&str, &str)],
 ) -> Result<Outcome, String> {
+    if !dir.is_dir() {
+        return Err(format!(
+            "cannot run `{program}`: the directory {} does not exist (a relative `path` in projects/<name>.toml is read from the ninox checkout that built this binary; set NINOX_PATH to point at the project)",
+            dir.display()
+        ));
+    }
     let output = Command::new(program)
         .args(args)
         .current_dir(dir)
@@ -61,7 +67,8 @@ pub fn salient(output: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::salient;
+    use super::{capture, salient};
+    use std::path::Path;
 
     #[test]
     fn keeps_only_marked_lines_when_present() {
@@ -75,5 +82,17 @@ mod tests {
         let shown = salient(&text);
         assert_eq!(shown.lines().count(), 20);
         assert!(shown.ends_with("line 39"));
+    }
+
+    #[test]
+    fn a_missing_directory_is_named_instead_of_blaming_the_program() {
+        let error = capture("git", &["status"], Path::new("/no/such/dir"))
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("/no/such/dir") && error.contains("does not exist"),
+            "{error}"
+        );
+        assert!(!error.contains("could not start"), "{error}");
     }
 }
