@@ -51,6 +51,7 @@ pub fn cache_dir(project: &Project) -> PathBuf {
 pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     let root = project.path.as_path();
     let (remote, branch) = project.base.split_once('/').unwrap_or(("origin", "main"));
+    let _lock = Lock::take(&cache_dir(project).join("locks"), number)?;
     let view = forge::view_pr(project, number)?;
     let title = view["title"].as_str().unwrap_or_default();
     let body = view["body"].as_str().unwrap_or_default();
@@ -101,7 +102,9 @@ fn run_gate(
     title: &str,
     body: &str,
 ) -> Result<Gate, String> {
-    let cache = cache_dir(project).join("review");
+    let cache = cache_dir(project)
+        .join("review")
+        .join(tree.file_name().unwrap_or_default());
     let cache = cache.to_string_lossy();
     let mut vars: Vec<(String, String)> = gate
         .env
@@ -136,6 +139,49 @@ fn run_gate(
     } else {
         Gate::Fail(run::salient(&outcome.output))
     })
+}
+
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(dir: &Path, number: u32) -> Result<Self, String> {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        let path = dir.join(format!("review-{number}.pid"));
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    use std::io::Write;
+                    let _ = write!(file, "{}", std::process::id());
+                    return Ok(Lock(path));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let holder = std::fs::read_to_string(&path).unwrap_or_default();
+                    let alive = holder.trim().parse::<u32>().is_ok_and(|pid| {
+                        pid != std::process::id() && Path::new(&format!("/proc/{pid}")).exists()
+                    });
+                    if alive {
+                        return Err(format!(
+                            "#{number} is already being checked (pid {}); wait for it, they share one tree",
+                            holder.trim()
+                        ));
+                    }
+                    let _ = std::fs::remove_file(&path);
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Err(format!("cannot lock the review of #{number}"))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 struct Worktree {
@@ -382,5 +428,39 @@ mod tests {
     fn a_deleted_watched_file_counts_as_a_run_change() {
         let held = classify(&watches(), "D\tcases/gone.expected\n", |_| None);
         assert_eq!(held[0].files, ["cases/gone.expected"]);
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::Lock;
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ninox-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_second_review_of_the_same_pr_is_refused_while_the_first_runs() {
+        let dir = dir("lock-held");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("review-7.pid"), "1").unwrap();
+        let error = Lock::take(&dir, 7).err().unwrap();
+        assert!(error.contains("already being checked (pid 1)"), "{error}");
+        assert!(Lock::take(&dir, 8).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lock_left_by_a_dead_process_is_taken_over_and_released_on_drop() {
+        let dir = dir("lock-stale");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("review-7.pid"), "4294967294").unwrap();
+        let lock = Lock::take(&dir, 7).unwrap();
+        assert!(dir.join("review-7.pid").exists());
+        drop(lock);
+        assert!(!dir.join("review-7.pid").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
