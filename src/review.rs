@@ -110,7 +110,7 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         .filter_map(|(name, gate)| match gate {
             Gate::Pass => Some((name.to_string(), "pass".to_string())),
             Gate::Fail(_) => Some((name.to_string(), "fail".to_string())),
-            Gate::Skipped => None,
+            Gate::Skipped | Gate::NotNeeded => None,
         })
         .collect();
 
