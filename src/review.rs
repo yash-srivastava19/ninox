@@ -10,6 +10,7 @@ enum Gate {
     Pass,
     Fail(String),
     Skipped,
+    NotNeeded,
 }
 
 pub struct Held {
@@ -64,12 +65,20 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
 
     let tree = Worktree::add(project, number)?;
     let conflicts = merge(tree.path(), head.trim())?;
+    let touched = if conflicts.is_empty() {
+        let names = git(tree.path(), &["diff", "--cached", "--name-only", "HEAD"])?;
+        names.lines().map(str::to_string).collect()
+    } else {
+        Vec::new()
+    };
     let mut gates = Vec::new();
     for gate in &project.review.gates {
-        let outcome = if conflicts.is_empty() {
-            run_gate(project, tree.path(), gate, title, body)?
-        } else {
+        let outcome = if !conflicts.is_empty() {
             Gate::Skipped
+        } else if !applies(&gate.paths, &touched) {
+            Gate::NotNeeded
+        } else {
+            run_gate(project, tree.path(), gate, title, body)?
         };
         gates.push((gate.name.as_str(), outcome));
     }
@@ -93,6 +102,13 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         held,
         report: report.join("\n"),
     })
+}
+
+fn applies(paths: &[String], touched: &[String]) -> bool {
+    paths.is_empty()
+        || touched
+            .iter()
+            .any(|file| paths.iter().any(|prefix| file.starts_with(prefix)))
 }
 
 fn run_gate(
@@ -342,6 +358,7 @@ fn verdict(
         Gate::Pass => "pass",
         Gate::Fail(_) => "FAIL",
         Gate::Skipped => "skipped",
+        Gate::NotNeeded => "not needed",
     };
     let merge = if conflicts.is_empty() {
         "clean".to_string()
@@ -462,5 +479,38 @@ mod lock_tests {
         drop(lock);
         assert!(!dir.join("review-7.pid").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod gate_path_tests {
+    use super::applies;
+
+    fn list(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn a_gate_without_paths_always_runs() {
+        assert!(applies(&[], &list(&["README.md"])));
+        assert!(applies(&[], &[]));
+    }
+
+    #[test]
+    fn a_gate_with_paths_runs_only_when_a_changed_file_starts_with_one() {
+        let paths = list(&["compiler/src/check/verify", "compiler/src/emit_c"]);
+        assert!(applies(
+            &paths,
+            &list(&["compiler/src/check/verify/walk.rs"])
+        ));
+        assert!(applies(
+            &paths,
+            &list(&["compiler/src/emit_c.rs", "README.md"])
+        ));
+        assert!(!applies(
+            &paths,
+            &list(&["compiler/src/check/body.rs", "std/math.rur"])
+        ));
+        assert!(!applies(&paths, &[]));
     }
 }
