@@ -11,6 +11,7 @@ lint = ["./x", "lint"]
 [ship]
 line_limit = 600
 uncounted_prefix = "compiler/tests/cases/"
+wording_prefixes = ["std/", "compiler/src/lexer", "compiler/src/parser"]
 commit_scopes = ["lexer", "parser", "check", "emit", "runtime", "stdlib", "cli", "editors", "ci"]
 branch_format = "rur-{n}-{slug}"
 gates = ["check"]

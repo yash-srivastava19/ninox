@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::config::Project;
 use crate::git::git;
 use crate::issue;
+use crate::ledger;
 use crate::review::cache_dir;
 use crate::ship;
 
@@ -35,6 +36,14 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let prompt = render(project, id, &title, &description, &tree);
     let file = work.join(format!("{branch}.prompt.md"));
     std::fs::write(&file, prompt).map_err(|error| error.to_string())?;
+    let head = git(&tree, &["rev-parse", "HEAD"])?;
+    ledger::record(&ledger::new_row(
+        project,
+        "dispatch",
+        Some(id),
+        None,
+        Some(&head),
+    ));
     println!("{}\n{}", tree.display(), file.display());
     Ok(())
 }

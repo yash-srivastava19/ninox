@@ -4,6 +4,7 @@ use crate::config::Project;
 use crate::forge;
 use crate::git::git;
 use crate::issue;
+use crate::ledger;
 use crate::prune;
 use crate::review::{self, Held};
 use crate::run;
@@ -40,6 +41,14 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
     forge::squash_merge(project, number, &assessment.title)?;
     println!("merged #{number}");
+    let mut row = review::row(project, number, &assessment);
+    row.event = "land".to_string();
+    row.lead_changed_commits = ledger::shipped_head(project, number).and_then(|shipped| {
+        forge::commits_after(project, &shipped, &assessment.head)
+            .map_err(|error| eprintln!("warning: lead commits not counted: {error}"))
+            .ok()
+    });
+    ledger::record(&row);
 
     let main = main_checkout(&project.path);
     remove_worktree(&project.path, &assessment.branch);

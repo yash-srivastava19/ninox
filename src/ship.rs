@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::config::{Project, Ship};
 use crate::forge;
+use crate::ledger;
 use crate::run;
 
 const TYPES: &[&str] = &[
@@ -68,6 +69,11 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         )?,
     };
     println!("{url}");
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    let pr = url.rsplit('/').next().and_then(|last| last.parse().ok());
+    let mut row = ledger::new_row(project, "ship", issue.map(String::as_str), pr, Some(&head));
+    row.risk_class = ledger::risk_of_diff(project, &head);
+    ledger::record(&row);
     Ok(())
 }
 
@@ -360,6 +366,7 @@ mod tests {
     fn ship() -> Ship {
         Ship {
             line_limit: LIMIT,
+            wording_prefixes: Vec::new(),
             uncounted_prefix: CASES.to_string(),
             commit_scopes: scopes(),
             branch_format: "rur-{n}-{slug}".to_string(),

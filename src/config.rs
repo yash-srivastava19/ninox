@@ -21,6 +21,8 @@ pub struct Project {
 pub struct Ship {
     pub line_limit: usize,
     pub uncounted_prefix: String,
+    #[serde(default)]
+    pub wording_prefixes: Vec<String>,
     pub commit_scopes: Vec<String>,
     pub branch_format: String,
     pub gates: Vec<String>,
