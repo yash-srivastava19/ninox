@@ -6,7 +6,7 @@ A metric is any command that prints one JSON line:
 
 ## Run ledger
 
-`metrics/ledger.jsonl` gets one JSON line per step, appended by `dispatch`, `review`, `ship` and `land` in the ninox checkout the binary was built from. Rows are never rewritten. `ninox <project> ledger` prints event counts and the latest `harness_version`.
+Live rows go to `~/.cache/ninox/<project>/ledger.jsonl`, one JSON line per step, appended by `dispatch`, `review`, `ship` and `land`, so a run never dirties a ninox checkout. `metrics/ledger.jsonl` in the repo holds only the backfill baseline (`source: backfill`). Rows are never rewritten. `ninox <project> ledger` reads both files and prints event counts and the latest `harness_version`.
 
 | Field | Meaning |
 |---|---|

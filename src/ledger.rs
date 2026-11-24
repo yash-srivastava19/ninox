@@ -37,15 +37,33 @@ pub struct Row {
     pub lead_changed_commits: Option<u32>,
 }
 
-pub fn ledger_path() -> PathBuf {
+pub fn baseline_path() -> PathBuf {
     ninox_root().join("metrics").join("ledger.jsonl")
+}
+
+pub fn live_path(project: &str) -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home)
+        .join(".cache/ninox")
+        .join(project)
+        .join("ledger.jsonl")
+}
+
+pub fn all_rows(project: &str) -> Vec<Row> {
+    read_all(&baseline_path(), &live_path(project))
+}
+
+fn read_all(baseline: &Path, live: &Path) -> Vec<Row> {
+    let mut rows = read_rows(baseline);
+    rows.extend(read_rows(live));
+    rows
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
         return Err(format!("usage: ninox {} ledger", project.name));
     }
-    println!("{}", summary(&read_rows(&ledger_path()), &project.name));
+    println!("{}", summary(&all_rows(&project.name), &project.name));
     Ok(())
 }
 
@@ -76,6 +94,9 @@ pub fn read_rows(path: &Path) -> Vec<Row> {
 pub fn append(path: &Path, row: &Row) -> Result<(), String> {
     let mut line = serde_json::to_string(row).map_err(|error| error.to_string())?;
     line.push('\n');
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -112,13 +133,13 @@ pub fn new_row(
 }
 
 pub fn record(row: &Row) {
-    if let Err(error) = append(&ledger_path(), row) {
+    if let Err(error) = append(&live_path(&row.project), row) {
         eprintln!("warning: ledger row not written: {error}");
     }
 }
 
 pub fn shipped_head(project: &Project, pr: u32) -> Option<String> {
-    read_rows(&ledger_path())
+    all_rows(&project.name)
         .into_iter()
         .rev()
         .find(|row| row.event == "ship" && row.project == project.name && row.pr == Some(pr))
@@ -272,6 +293,25 @@ mod tests {
         let text = serde_json::to_string(&original).unwrap();
         assert!(text.contains("\"head\":null") && !text.contains("finding"));
         assert_eq!(serde_json::from_str::<Row>(&text).unwrap(), original);
+    }
+
+    #[test]
+    fn the_baseline_and_the_live_rows_are_read_together_and_live_rows_go_to_the_cache() {
+        let dir = scratch("both");
+        let baseline = dir.join("baseline.jsonl");
+        let live = dir.join("cache/ruru/ledger.jsonl");
+        append(&baseline, &row("ship")).unwrap();
+        append(&live, &row("land")).unwrap();
+        let rows = read_all(&baseline, &live);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.event.as_str())
+                .collect::<Vec<_>>(),
+            ["ship", "land"]
+        );
+        assert!(live_path("ruru").ends_with(".cache/ninox/ruru/ledger.jsonl"));
+        assert!(!live_path("ruru").starts_with(ninox_root()));
     }
 
     #[test]
