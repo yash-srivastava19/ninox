@@ -43,3 +43,9 @@ Happened: ruru #133, `body::refined` rewrote errors by matching their wording, s
 Rule: A new guarantee needs a golden with a failing call for every way a function can be called: plain, method, `init`, generic, `take`, and a function that takes a block (`yields`). A guarantee tested only on plain functions is not tested.
 Check: the verifier's first item is to write the failing call for each call shape and report which ones do not fail; a builder's handoff lists the call shapes covered.
 Happened: RUR-289 part 1, entry `when`, ranges and named parameters were never checked on a `yields` function because the inlining code never emitted them; found by the 2c verifier, a week after part 1 merged.
+
+## Merge one, then test the next on the new main
+
+Rule: When several PRs are ready at once, merge one, then build and test the next on top of the new main before merging it. Never merge two PRs that were each tested only alone.
+Check: none yet. `land` could refuse when origin/main has moved since the PR's last `review` run, so the gates always ran on the tree that gets merged.
+Happened: ninox #12 added a gate state and #13 added a match over gates; each built and passed alone, and together main did not compile until #14.
