@@ -37,3 +37,9 @@ Happened: the cost trend in metrics/scorecard.md.
 Rule: Never decide anything from a Diagnostic's message text (`.message.starts_with(`, `.ends_with(`, `== CONSTANT`); give the diagnostic a typed cause and decide from that.
 Check: ruru lint rule `message-text-branch` fails an added line under compiler/src that branches on `.message`; tests that assert a message are allowed.
 Happened: ruru #133, `body::refined` rewrote errors by matching their wording, so rewording a message would have silently broken it; the lead found the same pattern in parser.rs.
+
+## A guarantee needs a failing call for every way to call
+
+Rule: A new guarantee needs a golden with a failing call for every way a function can be called: plain, method, `init`, generic, `take`, and a function that takes a block (`yields`). A guarantee tested only on plain functions is not tested.
+Check: the verifier's first item is to write the failing call for each call shape and report which ones do not fail; a builder's handoff lists the call shapes covered.
+Happened: RUR-289 part 1, entry `when`, ranges and named parameters were never checked on a `yields` function because the inlining code never emitted them; found by the 2c verifier, a week after part 1 merged.
