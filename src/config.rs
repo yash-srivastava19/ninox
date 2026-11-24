@@ -102,6 +102,8 @@ pub struct ReviewGate {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub pr_text: bool,
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
