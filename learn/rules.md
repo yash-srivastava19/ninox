@@ -55,3 +55,9 @@ Happened: ninox #12 added a gate state and #13 added a match over gates; each bu
 Rule: Before timing a perf change, hash the before and after binaries and skip the timing when they are identical. Interleave the runs (alternate which side goes first). Report `perf stat` instruction counts next to wall time. Never call a difference real from sequential runs.
 Check: none yet. The bench script written for RUR-290 (hash check, interleaved runs, instruction counts, panic call sites left in the -O2 binary) lives in a session scratch directory; move it into ruru-bench so the check is a command, not a request.
 Happened: RUR-290 slice 3, `loops` showed 8% slower from sequential runs. The two binaries were byte-identical, because the C compiler had already removed the checks; five of the seven bench programs compile to identical binaries before and after.
+
+## Builders never use git stash
+
+Rule: Builders never use `git stash`. The stash is shared by every worktree of the repository, so a `pop` can apply another branch's entry.
+Check: none yet. A hook that refuses `git stash` in a builder session would be one.
+Happened: RUR-292, a builder ran `git stash` and `git stash pop` in its worktree; the pop applied an old entry (`rur186-wip`) from another branch and left conflicts in three xtask files. It restored them from HEAD, and the entry is still in the shared stash.

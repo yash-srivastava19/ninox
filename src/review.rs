@@ -137,6 +137,10 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     })
 }
 
+fn gate_tmpdir(project: &Project) -> PathBuf {
+    cache_dir(project).join("tmp")
+}
+
 fn applies(paths: &[String], touched: &[String]) -> bool {
     paths.is_empty()
         || touched
@@ -165,6 +169,11 @@ fn run_gate(
             (key.clone(), value)
         })
         .collect();
+    if !vars.iter().any(|(key, _)| key == "TMPDIR") {
+        let scratch = gate_tmpdir(project);
+        let _ = std::fs::create_dir_all(&scratch);
+        vars.push(("TMPDIR".to_string(), scratch.to_string_lossy().into_owned()));
+    }
     if gate.pr_text {
         vars.push(("PR_TITLE".to_string(), title.to_string()));
         vars.push(("PR_BODY".to_string(), body.to_string()));
@@ -545,5 +554,19 @@ mod gate_path_tests {
             &list(&["compiler/src/check/body.rs", "std/math.rur"])
         ));
         assert!(!applies(&paths, &[]));
+    }
+}
+
+#[cfg(test)]
+mod tmpdir_tests {
+    use super::gate_tmpdir;
+    use crate::config;
+
+    #[test]
+    fn gates_get_a_scratch_directory_in_the_cache_not_in_tmp() {
+        let project = config::load("ruru").unwrap();
+        let dir = gate_tmpdir(&project);
+        assert!(dir.ends_with(".cache/ninox/ruru/tmp"), "{}", dir.display());
+        assert!(!dir.starts_with("/tmp"));
     }
 }
