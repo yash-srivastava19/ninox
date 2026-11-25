@@ -72,6 +72,18 @@ command = ["./x", "audit"]
 env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
 paths = ["compiler/src/check/verify", "compiler/src/checked", "compiler/src/emit_c", "runtime/"]
 
+[[review.gates]]
+name = "matrix"
+command = ["./x", "matrix"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+paths = [
+    "compiler/src/check/verify",
+    "compiler/src/checked",
+    "compiler/src/emit_c",
+    "compiler/src/system.rs",
+    "runtime/",
+]
+
 [[review.watch]]
 name = "run output of existing goldens"
 prefix = "compiler/tests/cases/"
