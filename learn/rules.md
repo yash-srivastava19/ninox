@@ -49,3 +49,9 @@ Happened: RUR-289 part 1, entry `when`, ranges and named parameters were never c
 Rule: When several PRs are ready at once, merge one, then build and test the next on top of the new main before merging it. Never merge two PRs that were each tested only alone.
 Check: none yet. `land` could refuse when origin/main has moved since the PR's last `review` run, so the gates always ran on the tree that gets merged.
 Happened: ninox #12 added a gate state and #13 added a match over gates; each built and passed alone, and together main did not compile until #14.
+
+## Before timing a perf change, compare the binaries
+
+Rule: Before timing a perf change, hash the before and after binaries and skip the timing when they are identical. Interleave the runs (alternate which side goes first). Report `perf stat` instruction counts next to wall time. Never call a difference real from sequential runs.
+Check: none yet. The bench script written for RUR-290 (hash check, interleaved runs, instruction counts, panic call sites left in the -O2 binary) lives in a session scratch directory; move it into ruru-bench so the check is a command, not a request.
+Happened: RUR-290 slice 3, `loops` showed 8% slower from sequential runs. The two binaries were byte-identical, because the C compiler had already removed the checks; five of the seven bench programs compile to identical binaries before and after.

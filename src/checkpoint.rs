@@ -38,7 +38,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         println!("nothing to checkpoint, {} files touched", touched.len());
         return Ok(());
     }
-    git(&tree, &["commit", "-q", "-m", "wip: checkpoint"])?;
+    git(&tree, &["commit", "-q", "-m", "chore: checkpoint"])?;
     println!("checkpointed, {} files touched", touched.len());
     verify_clean(&tree, &project.base)
 }
