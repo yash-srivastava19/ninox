@@ -70,7 +70,7 @@ env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
 name = "audit"
 command = ["./x", "audit"]
 env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
-paths = ["compiler/src/check/verify", "compiler/src/emit_c", "runtime/"]
+paths = ["compiler/src/check/verify", "compiler/src/checked", "compiler/src/emit_c", "runtime/"]
 
 [[review.watch]]
 name = "run output of existing goldens"
