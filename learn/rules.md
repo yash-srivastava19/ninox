@@ -61,3 +61,9 @@ Happened: RUR-290 slice 3, `loops` showed 8% slower from sequential runs. The tw
 Rule: Builders never use `git stash`. The stash is shared by every worktree of the repository, so a `pop` can apply another branch's entry.
 Check: none yet. A hook that refuses `git stash` in a builder session would be one.
 Happened: RUR-292, a builder ran `git stash` and `git stash pop` in its worktree; the pop applied an old entry (`rur186-wip`) from another branch and left conflicts in three xtask files. It restored them from HEAD, and the entry is still in the shared stash.
+
+## A proof relies only on what the checker guarantees
+
+Rule: A proof may only rely on facts the checker guarantees. For each fact the prover uses, list the checker rule it depends on, as data in `verify.rs` (a named table; comments are banned), so a hole in the checker's rule is a hole you can see.
+Check: a unit test in ruru that every fact kind the prover can learn has an entry in that table, and an audit-mode golden for every entry's aliasing or mutation hole.
+Happened: RUR-290. A field fact relied on "a method that does not change `self` leaves its fields alone", but the checker accepted `c.go(mut c)` for a Copy class, where the argument aliases the receiver. The wrong proof was merged in slice 2 and found by a reviewer on slice 4: the call died with SIGFPE (RUR-310 is the checker rule, the prover now drops field facts in any method with a `mut` parameter).
