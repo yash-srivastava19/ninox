@@ -191,9 +191,17 @@ fn run_gate(
         .collect();
     let (program, args) = command.split_first().ok_or("empty gate command")?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let started = (std::time::Instant::now(), std::time::SystemTime::now());
     let outcome = run::capture_with_env(program, &args, tree, &vars)?;
+    let slept = slept_seconds(started.0.elapsed(), started.1.elapsed().unwrap_or_default());
     Ok(if outcome.ok {
         Gate::Pass
+    } else if let Some(seconds) = slept {
+        let mut text = format!("machine slept during the gate (about {seconds}s), rerun");
+        if let Some(log) = save_gate_log(project, tree, &gate.name, &outcome.output) {
+            text.push_str(&format!("\nfull output: {}", log.display()));
+        }
+        Gate::Fail(text)
     } else {
         let mut text = run::salient(&outcome.output);
         if let Some(log) = save_gate_log(project, tree, &gate.name, &outcome.output) {
@@ -201,6 +209,13 @@ fn run_gate(
         }
         Gate::Fail(text)
     })
+}
+
+const SLEPT_AFTER_SECS: u64 = 30;
+
+fn slept_seconds(monotonic: std::time::Duration, wall: std::time::Duration) -> Option<u64> {
+    let gap = wall.saturating_sub(monotonic).as_secs();
+    (gap > SLEPT_AFTER_SECS).then_some(gap)
 }
 
 fn save_gate_log(project: &Project, tree: &Path, gate: &str, output: &str) -> Option<PathBuf> {
@@ -578,6 +593,28 @@ mod gate_path_tests {
 mod tmpdir_tests {
     use super::gate_tmpdir;
     use crate::config;
+
+    #[test]
+    fn a_wall_clock_far_ahead_of_the_monotonic_clock_means_the_machine_slept() {
+        use super::slept_seconds;
+        use std::time::Duration;
+        assert_eq!(
+            slept_seconds(Duration::from_secs(100), Duration::from_secs(101)),
+            None
+        );
+        assert_eq!(
+            slept_seconds(Duration::from_secs(100), Duration::from_secs(130)),
+            None
+        );
+        assert_eq!(
+            slept_seconds(Duration::from_secs(100), Duration::from_secs(400)),
+            Some(300)
+        );
+        assert_eq!(
+            slept_seconds(Duration::from_secs(100), Duration::from_secs(50)),
+            None
+        );
+    }
 
     #[test]
     fn gates_get_a_scratch_directory_in_the_cache_not_in_tmp() {
