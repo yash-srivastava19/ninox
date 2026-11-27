@@ -41,7 +41,16 @@ pub fn capture_with_env(
 /// Success prints one line; failure prints only the lines that say what broke.
 pub fn salient(output: &str) -> String {
     const MARKERS: &[&str] = &[
-        "error", "warning", "FAILED", "panicked", "-->", "Diff in", "mismatch",
+        "error",
+        "warning",
+        "FAILED",
+        "panicked",
+        "-->",
+        "Diff in",
+        "mismatch",
+        "did not compile",
+        "Sanitizer",
+        "sanitizer",
     ];
     let lines: Vec<&str> = output
         .lines()
@@ -69,6 +78,15 @@ pub fn salient(output: &str) -> String {
 mod tests {
     use super::{capture, salient};
     use std::path::Path;
+
+    #[test]
+    fn sanitizer_and_compile_failures_are_kept() {
+        let text = "sanitizers FAIL (3 programs)\n  a: did not compile: x\n  b: AddressSanitizer: failed to map\nnoise";
+        assert_eq!(
+            salient(text),
+            "sanitizers FAIL (3 programs)\n  a: did not compile: x\n  b: AddressSanitizer: failed to map"
+        );
+    }
 
     #[test]
     fn keeps_only_marked_lines_when_present() {
