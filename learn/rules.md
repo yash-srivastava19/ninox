@@ -67,3 +67,9 @@ Happened: RUR-292, a builder ran `git stash` and `git stash pop` in its worktree
 Rule: A proof may only rely on facts the checker guarantees. For each fact the prover uses, list the checker rule it depends on, as data in `verify.rs` (a named table; comments are banned), so a hole in the checker's rule is a hole you can see.
 Check: a unit test in ruru that every fact kind the prover can learn has an entry in that table, and an audit-mode golden for every entry's aliasing or mutation hole.
 Happened: RUR-290. A field fact relied on "a method that does not change `self` leaves its fields alone", but the checker accepted `c.go(mut c)` for a Copy class, where the argument aliases the receiver. The wrong proof was merged in slice 2 and found by a reviewer on slice 4: the call died with SIGFPE (RUR-310 is the checker rule, the prover now drops field facts in any method with a `mut` parameter).
+
+## A verifier sweep builds, never only checks
+
+Rule: A verifier sweep over the corpus runs `emit-c` and builds the programs (and runs the new ones under the sanitizers), never only `check`. The emitter can panic on programs the checker accepts, and a change that adds work to every function or closure must have one golden that covers every kind of type it touches.
+Check: the verifier brief compares `emit-c` output and exit codes between the base binary and the branch over every case, example and std file; a change to the emitter that walks types needs a golden covering each variant of the type enum.
+Happened: RUR-256 slice 1. `environment_clone` was generated for every capturing closure, and `clone_value` had no arm for a Channel, so any `fn` capturing a Channel crashed the compiler (`unreachable!`). `ruru check` exited 0 on it, the builder's check-only comparison and its tests missed it, and the verifier found it by running `emit-c`.
