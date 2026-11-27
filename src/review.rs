@@ -195,8 +195,25 @@ fn run_gate(
     Ok(if outcome.ok {
         Gate::Pass
     } else {
-        Gate::Fail(run::salient(&outcome.output))
+        let mut text = run::salient(&outcome.output);
+        if let Some(log) = save_gate_log(project, tree, &gate.name, &outcome.output) {
+            text.push_str(&format!("\nfull output: {}", log.display()));
+        }
+        Gate::Fail(text)
     })
+}
+
+fn save_gate_log(project: &Project, tree: &Path, gate: &str, output: &str) -> Option<PathBuf> {
+    let dir = cache_dir(project).join("gate-logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let tree = tree.file_name()?.to_string_lossy();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let path = dir.join(format!("{tree}-{gate}-{stamp}.log"));
+    std::fs::write(&path, output).ok()?;
+    Some(path)
 }
 
 struct Lock(PathBuf);
