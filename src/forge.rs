@@ -52,6 +52,64 @@ pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
     serde_json::from_str(&viewed.output).map_err(|error| format!("unreadable gh output: {error}"))
 }
 
+pub const STUCK_AFTER_SECS: u64 = 15 * 60;
+
+pub fn stuck_run_ids(rollup: &Value, now: u64, limit: u64) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for check in rollup.as_array().map_or(&[][..], Vec::as_slice) {
+        let running = check["status"]
+            .as_str()
+            .is_some_and(|status| status != "COMPLETED");
+        let started = check["startedAt"].as_str().and_then(epoch_seconds);
+        let run = check["detailsUrl"]
+            .as_str()
+            .and_then(|url| url.split("/actions/runs/").nth(1))
+            .and_then(|rest| rest.split('/').next())
+            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
+        if let (true, Some(started), Some(run)) = (running, started, run)
+            && now.saturating_sub(started) > limit
+            && !ids.iter().any(|id| id == run)
+        {
+            ids.push(run.to_string());
+        }
+    }
+    ids
+}
+
+fn epoch_seconds(stamp: &str) -> Option<u64> {
+    let (date, time) = stamp.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.split('-').map(|part| part.parse::<i64>());
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let mut time = time.split(':').map(|part| part.parse::<i64>());
+    let (hour, minute, second) = (time.next()?.ok()?, time.next()?.ok()?, time.next()?.ok()?);
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second).ok()
+}
+
+pub fn rerun(project: &Project, run_id: &str) -> Result<(), String> {
+    let rerun = run::capture(
+        "gh",
+        &["run", "rerun", run_id, "-R", &project.github],
+        &project.path,
+    )?;
+    if rerun.ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "gh could not rerun {run_id}: {}",
+            run::salient(&rerun.output)
+                .lines()
+                .next()
+                .unwrap_or("no reason given")
+        ))
+    }
+}
+
 pub fn commits_after(project: &Project, base: &str, head: &str) -> Result<u32, String> {
     let endpoint = format!("repos/{}/compare/{base}...{head}", project.github);
     let compared = run::capture(
@@ -140,7 +198,8 @@ fn existing_pr_url(view_ok: bool, output: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::existing_pr_url;
+    use super::{epoch_seconds, existing_pr_url, stuck_run_ids};
+    use serde_json::json;
 
     #[test]
     fn an_existing_pr_is_reported_by_its_url() {
@@ -152,5 +211,30 @@ mod tests {
     fn no_pr_means_create_one() {
         assert_eq!(existing_pr_url(false, "no pull requests found"), None);
         assert_eq!(existing_pr_url(true, ""), None);
+    }
+
+    #[test]
+    fn parses_a_github_timestamp() {
+        assert_eq!(epoch_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(epoch_seconds("2026-11-26T04:30:15Z"), Some(1_795_667_415));
+        assert_eq!(epoch_seconds("not a time"), None);
+    }
+
+    #[test]
+    fn only_checks_running_longer_than_the_limit_are_stuck() {
+        let now = epoch_seconds("2026-11-26T05:00:00Z").unwrap();
+        let rollup = json!([
+            {"status": "IN_PROGRESS", "startedAt": "2026-11-26T04:30:00Z",
+             "detailsUrl": "https://github.com/o/r/actions/runs/111/job/1"},
+            {"status": "IN_PROGRESS", "startedAt": "2026-11-26T04:30:00Z",
+             "detailsUrl": "https://github.com/o/r/actions/runs/111/job/2"},
+            {"status": "IN_PROGRESS", "startedAt": "2026-11-26T04:50:00Z",
+             "detailsUrl": "https://github.com/o/r/actions/runs/222/job/3"},
+            {"status": "COMPLETED", "startedAt": "2026-11-26T04:00:00Z",
+             "detailsUrl": "https://github.com/o/r/actions/runs/333/job/4"},
+            {"status": "IN_PROGRESS", "startedAt": "2026-11-26T04:00:00Z",
+             "detailsUrl": "https://ci.example.com/build/5"}
+        ]);
+        assert_eq!(stuck_run_ids(&rollup, now, 900), ["111"]);
     }
 }

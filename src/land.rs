@@ -32,6 +32,9 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
     let assessment = review::assess(project, number)?;
     println!("{}", assessment.report);
+    if assessment.ci == "pending" {
+        rerun_stuck(project, number)?;
+    }
     stop_reason(
         &assessment.failures,
         assessment.ci,
@@ -83,6 +86,18 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             "warning: the title names no {}-n, so no issue was moved",
             tracker.key_prefix
         ),
+    }
+    Ok(())
+}
+
+fn rerun_stuck(project: &Project, number: u32) -> Result<(), String> {
+    let view = forge::view_pr(project, number)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    for id in forge::stuck_run_ids(&view["statusCheckRollup"], now, forge::STUCK_AFTER_SECS) {
+        forge::rerun(project, &id)?;
+        println!("ci run {id} was pending for over 15 minutes, reran it once");
     }
     Ok(())
 }
