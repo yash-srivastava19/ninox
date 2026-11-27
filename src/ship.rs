@@ -37,6 +37,18 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         branch.clone()
     };
 
+    refuse_bad_commit_subjects(
+        &ship.commit_scopes,
+        &git(
+            root,
+            &[
+                "log",
+                "--no-merges",
+                "--format=%s",
+                &format!("{}..HEAD", project.base),
+            ],
+        )?,
+    )?;
     refuse_strays(&strays(&untracked_files(root)?, &tracked_top_level(root)?))?;
     refuse_oversized(ship.line_limit, diff_size(project)?)?;
 
@@ -296,6 +308,21 @@ pub fn issue_number(prefix: &str, issue: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("`{issue}` is not an issue id like {prefix}-160"))
 }
 
+fn refuse_bad_commit_subjects(scopes: &[String], subjects: &str) -> Result<(), String> {
+    let bad: Vec<String> = subjects
+        .lines()
+        .filter_map(|subject| validate_subject(scopes, subject).err())
+        .collect();
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "not shipped, a commit on the branch fails the commit rule that CI runs, reword it\n{}",
+            bad.join("\n")
+        ))
+    }
+}
+
 fn validate_subject(scopes: &[String], subject: &str) -> Result<(), String> {
     let invalid = || {
         format!(
@@ -347,13 +374,24 @@ fn body(ship: &Ship, issue: &str, subject: &str) -> String {
 mod tests {
     use super::titled;
     use super::{
-        branch_name, counted_lines, issue_number, refuse_nothing_to_ship, refuse_oversized,
-        refuse_strays, strays, validate_subject,
+        branch_name, counted_lines, issue_number, refuse_bad_commit_subjects,
+        refuse_nothing_to_ship, refuse_oversized, refuse_strays, strays, validate_subject,
     };
     use crate::config::Ship;
 
     const LIMIT: usize = 600;
     const CASES: &str = "compiler/tests/cases/";
+
+    #[test]
+    fn every_commit_on_the_branch_must_pass_the_commit_rule() {
+        let log = "feat(check): fine\nfix(cli): also fine\n";
+        assert!(refuse_bad_commit_subjects(&scopes(), log).is_ok());
+        let log = "feat(check): fine\nfeat(diagnostics): wrong scope\nwip: no\n";
+        let error = refuse_bad_commit_subjects(&scopes(), log).unwrap_err();
+        assert!(error.contains("feat(diagnostics): wrong scope"), "{error}");
+        assert!(error.contains("wip: no"), "{error}");
+        assert!(!error.contains("feat(check): fine"), "{error}");
+    }
 
     fn scopes() -> Vec<String> {
         [
