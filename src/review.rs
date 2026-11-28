@@ -194,6 +194,7 @@ fn run_gate(
     let started = (std::time::Instant::now(), std::time::SystemTime::now());
     let outcome = run::capture_with_env(program, &args, tree, &vars)?;
     let slept = slept_seconds(started.0.elapsed(), started.1.elapsed().unwrap_or_default());
+    record_duration(project, tree, &gate.name, started.0.elapsed(), outcome.ok);
     Ok(if outcome.ok {
         Gate::Pass
     } else if let Some(seconds) = slept {
@@ -209,6 +210,34 @@ fn run_gate(
         }
         Gate::Fail(text)
     })
+}
+
+fn record_duration(
+    project: &Project,
+    tree: &Path,
+    gate: &str,
+    elapsed: std::time::Duration,
+    passed: bool,
+) {
+    use std::io::Write;
+    let dir = cache_dir(project).join("gate-logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let tree = tree.file_name().unwrap_or_default().to_string_lossy();
+    let line = format!(
+        "{stamp} {tree} {gate} {}s {}\n",
+        elapsed.as_secs(),
+        if passed { "pass" } else { "fail" }
+    );
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("durations.log"))
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
 }
 
 const SLEPT_AFTER_SECS: u64 = 30;
