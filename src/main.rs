@@ -27,6 +27,7 @@ const COMMANDS: &[(&str, Handler)] = &[
     ("pr", pr::run),
     ("prune", prune::run),
     ("review", review::run),
+    ("runners", ledger::runners),
     ("ship", ship::run),
     ("tokens", tokens::run),
 ];
