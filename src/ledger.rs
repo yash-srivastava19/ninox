@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Project, Ship, ninox_root};
+use crate::config::{Project, Runner, Ship, ninox_root};
 use crate::git::git;
 use crate::run;
 
@@ -35,6 +35,8 @@ pub struct Row {
     pub finding: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_changed_commits: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub findings: Option<u32>,
 }
 
 pub fn baseline_path() -> PathBuf {
@@ -64,6 +66,60 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         return Err(format!("usage: ninox {} ledger", project.name));
     }
     println!("{}", summary(&all_rows(&project.name), &project.name));
+    Ok(())
+}
+
+/// Per builder runner: PRs shipped, share whose first review passed every gate, mean findings.
+pub fn runners_report(rows: &[Row], project: &str) -> String {
+    let mine: Vec<&Row> = rows.iter().filter(|row| row.project == project).collect();
+    let mut stats: BTreeMap<&str, (u32, u32, u32, u32)> = BTreeMap::new();
+    let mut seen = Vec::new();
+    for ship in mine.iter().filter(|row| row.event == "ship") {
+        let Some(pr) = ship.pr.filter(|pr| !seen.contains(pr)) else {
+            continue;
+        };
+        seen.push(pr);
+        let reviews: Vec<&&Row> = mine
+            .iter()
+            .filter(|row| row.event == "review" && row.pr == Some(pr))
+            .collect();
+        let entry = stats.entry(ship.runner.as_str()).or_default();
+        entry.0 += 1;
+        if let Some(gates) = reviews.first().and_then(|row| row.gates.as_ref()) {
+            entry.1 += u32::from(gates.values().all(|value| value == "pass"));
+        }
+        if let Some(found) = reviews.iter().rev().find_map(|row| row.findings) {
+            entry.2 += found;
+            entry.3 += 1;
+        }
+    }
+    let lines: Vec<String> = stats
+        .iter()
+        .map(|(runner, (prs, first, found, counted))| {
+            let rate = format!("{}%", first * 100 / prs);
+            let mean = if *counted == 0 {
+                "n/a".to_string()
+            } else {
+                format!("{:.1}", f64::from(*found) / f64::from(*counted))
+            };
+            format!("{runner}: PRs {prs}, first-time gate pass {rate}, mean findings {mean}")
+        })
+        .collect();
+    if lines.is_empty() {
+        "no shipped PRs".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
+pub fn runners(project: &Project, args: &[String]) -> Result<(), String> {
+    if !args.is_empty() {
+        return Err(format!("usage: ninox {} runners", project.name));
+    }
+    println!(
+        "{}",
+        runners_report(&all_rows(&project.name), &project.name)
+    );
     Ok(())
 }
 
@@ -113,6 +169,11 @@ pub fn new_row(
     pr: Option<u32>,
     head: Option<&str>,
 ) -> Row {
+    let runner = if event == "review" {
+        project.verifier_runner.name()
+    } else {
+        runner_for(project, ticket, &all_rows(&project.name))
+    };
     Row {
         ts: now(),
         project: project.name.clone(),
@@ -122,14 +183,28 @@ pub fn new_row(
         head: head.map(|head| head.trim().to_string()),
         harness_version: harness_version(),
         risk_class: None,
-        runner: "claude".to_string(),
+        runner: runner.to_string(),
         model: std::env::var("NINOX_MODEL").ok().filter(|m| !m.is_empty()),
-        tokens: ticket.and_then(crate::tokens::ticket_usage),
+        // Token counts come from Claude transcripts; other runners record null.
+        tokens: ticket
+            .filter(|_| runner == "claude" || event == "review")
+            .and_then(crate::tokens::ticket_usage),
         gates: None,
         source: "live".to_string(),
         finding: None,
         lead_changed_commits: None,
+        findings: None,
     }
+}
+
+/// The runner dispatch recorded for the ticket, else the project's configured one.
+pub fn runner_for(project: &Project, ticket: Option<&str>, rows: &[Row]) -> &'static str {
+    let dispatched = rows
+        .iter()
+        .rev()
+        .find(|row| row.event == "dispatch" && ticket.is_some() && row.ticket.as_deref() == ticket)
+        .and_then(|row| Runner::parse(&row.runner).ok());
+    dispatched.unwrap_or(project.builder_runner).name()
 }
 
 pub fn record(row: &Row) {
@@ -243,6 +318,7 @@ mod tests {
             source: "live".to_string(),
             finding: None,
             lead_changed_commits: Some(2),
+            findings: None,
         }
     }
 
@@ -337,5 +413,45 @@ mod tests {
             summary,
             "dispatch 0, review 0, ship 2, land 1, latest harness_version bbb-2"
         );
+    }
+
+    #[test]
+    fn a_ticket_keeps_the_runner_its_dispatch_row_recorded() {
+        let project = crate::config::load("ruru").unwrap();
+        let mut codex = row("dispatch");
+        codex.runner = "codex".to_string();
+        codex.tokens = None;
+        let rows = [codex.clone(), row("dispatch")];
+        assert_eq!(runner_for(&project, Some("RUR-2"), &rows), "claude");
+        assert_eq!(runner_for(&project, Some("RUR-1"), &rows[..1]), "codex");
+        assert_eq!(runner_for(&project, None, &rows), "claude");
+        let text = serde_json::to_string(&codex).unwrap();
+        assert!(text.contains("\"runner\":\"codex\"") && text.contains("\"tokens\":null"));
+        assert_eq!(serde_json::from_str::<Row>(&text).unwrap(), codex);
+    }
+
+    #[test]
+    fn the_runner_report_counts_prs_first_pass_and_findings_per_runner() {
+        let mut rows = Vec::new();
+        let mut add = |event: &str, runner: &str, pr: u32, gate: &str, findings: Option<u32>| {
+            let mut next = row(event);
+            next.runner = runner.to_string();
+            next.pr = Some(pr);
+            next.gates = Some(BTreeMap::from([("check".to_string(), gate.to_string())]));
+            next.findings = findings;
+            rows.push(next);
+        };
+        add("ship", "codex", 1, "pass", None);
+        add("review", "claude", 1, "fail", Some(2));
+        add("review", "claude", 1, "pass", Some(0));
+        add("ship", "codex", 2, "pass", None);
+        add("review", "claude", 2, "pass", None);
+        add("ship", "claude", 3, "pass", None);
+        assert_eq!(
+            runners_report(&rows, "ruru"),
+            "claude: PRs 1, first-time gate pass 0%, mean findings n/a\n\
+             codex: PRs 2, first-time gate pass 50%, mean findings 0.0"
+        );
+        assert_eq!(runners_report(&[], "ruru"), "no shipped PRs");
     }
 }

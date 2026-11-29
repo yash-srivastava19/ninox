@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::config::{Project, Watch};
+use crate::config::{Project, Runner, Watch};
 use crate::forge;
 use crate::git::git;
 use crate::issue;
@@ -35,14 +35,32 @@ pub struct Assessment {
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
-    let number: u32 = match args {
-        [number] => number.parse().ok(),
-        _ => None,
+    let usage = || {
+        format!(
+            "usage: ninox {} review N [--runner claude|codex|grok] [--findings K]",
+            project.name
+        )
+    };
+    let (number, rest) = args.split_first().ok_or_else(usage)?;
+    let number: u32 = number.parse().map_err(|_| usage())?;
+    let (mut runner, mut findings) = (None, None);
+    for pair in rest.chunks(2) {
+        match pair {
+            [flag, value] if flag == "--runner" => runner = Some(Runner::parse(value)?),
+            [flag, value] if flag == "--findings" => {
+                findings = Some(value.parse::<u32>().map_err(|_| usage())?);
+            }
+            _ => return Err(usage()),
+        }
     }
-    .ok_or_else(|| format!("usage: ninox {} review N", project.name))?;
     let assessment = assess(project, number)?;
     println!("{}", assessment.report);
-    ledger::record(&row(project, number, &assessment));
+    let mut row = row(project, number, &assessment);
+    if let Some(runner) = runner {
+        row.runner = runner.name().to_string();
+    }
+    row.findings = findings;
+    ledger::record(&row);
     if assessment.failures.is_empty() {
         Ok(())
     } else {

@@ -4,6 +4,16 @@ A metric is any command that prints one JSON line:
 
 `better` is `higher` or `lower`. ninox keeps no metric logic; projects list their metric commands.
 
+## Runners
+
+A runner is `claude`, `codex` or `grok`. `projects/<name>.toml` sets one per role with top-level keys `builder_runner` and `verifier_runner`, both default `claude`.
+
+- `ninox <project> dispatch <id> [--runner R]` builds with R. For `claude` it only prints the worktree and prompt paths and the lead starts the agent. For `codex` it runs `codex exec -C <worktree> -s workspace-write --add-dir <repo git dir> --add-dir <ninox cache>` with the prompt on stdin: no network, and `-m $NINOX_MODEL` when set. For `grok` it runs headless `grok --prompt-file <prompt> --cwd <worktree> --permission-mode dontAsk` with `--allow` rules (edit and write under the worktree, `cargo`, `git`, `ninox`, `./x`) and `--deny` rules (`git push`, `sudo`, `rm -rf`), not `--always-approve`; grok's own sandbox profile is left at its default and web search is off. The final message goes to `<worktree>.last-message.md` beside the prompt.
+- `ninox <project> review N [--runner R] [--findings K]` records the verifier runner (default `verifier_runner`) and the number of verifier findings.
+- `ninox <project> runners` prints, per builder runner (the `runner` of its ship rows): PRs shipped, first-time gate pass (the PR's first review row has every gate `pass`) and mean `findings` (the PR's latest non-null value; `n/a` when none).
+
+Dispatch, ship and land rows carry the builder runner (set at dispatch, kept for the ticket); review rows carry the verifier runner. Only `claude` rows have `tokens`; other runners record null.
+
 ## Run ledger
 
 Live rows go to `~/.cache/ninox/<project>/ledger.jsonl`, one JSON line per step, appended by `dispatch`, `review`, `ship` and `land`, so a run never dirties a ninox checkout. `metrics/ledger.jsonl` in the repo holds only the backfill baseline (`source: backfill`). Rows are never rewritten. `ninox <project> ledger` reads both files and prints event counts and the latest `harness_version`.
@@ -18,10 +28,11 @@ Live rows go to `~/.cache/ninox/<project>/ledger.jsonl`, one JSON line per step,
 | `head` | PR or branch head sha when known |
 | `harness_version` | `<hash of agents/*.md and learn/rules.md>-<ninox sha>`; null for backfill |
 | `risk_class` | `checker_emitter_runtime`, `hints_docs_parser_wording` or `golden_only`, from the paths changed against the base; null when unknown |
-| `runner` | `claude` |
+| `runner` | `claude`, `codex` or `grok`; see Runners. Builder runner on dispatch, ship and land rows, verifier runner on review rows |
 | `model` | env `NINOX_MODEL`, or null |
 | `tokens` | `input`, `cache_read`, `cache_write`, `output` summed over the ticket's agents, or null |
 | `gates` | gate name to `pass` or `fail`, on review and land rows |
 | `source` | `live` or `backfill` |
 | `finding` | backfill ship rows only: a bug caught before landing |
+| `findings` | review rows only, from `--findings`: verifier findings on that head, absent when not given |
 | `lead_changed_commits` | land rows only: commits on the PR head after the head in the ship row, null if no ship row |

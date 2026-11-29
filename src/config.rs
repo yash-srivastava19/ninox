@@ -15,6 +15,10 @@ pub struct Project {
     pub docs: Docs,
     pub review: Review,
     pub builder: Builder,
+    #[serde(default)]
+    pub builder_runner: Runner,
+    #[serde(default)]
+    pub verifier_runner: Runner,
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,6 +94,37 @@ pub struct Builder {
     pub max_turns: usize,
 }
 
+/// Which agent CLI does a role. `claude` is started by the lead; `codex` and `grok` by dispatch.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runner {
+    #[default]
+    Claude,
+    Codex,
+    Grok,
+}
+
+impl Runner {
+    pub fn name(self) -> &'static str {
+        match self {
+            Runner::Claude => "claude",
+            Runner::Codex => "codex",
+            Runner::Grok => "grok",
+        }
+    }
+
+    pub fn parse(name: &str) -> Result<Runner, String> {
+        match name {
+            "claude" => Ok(Runner::Claude),
+            "codex" => Ok(Runner::Codex),
+            "grok" => Ok(Runner::Grok),
+            other => Err(format!(
+                "unknown runner `{other}`: use claude, codex or grok"
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Review {
     pub gates: Vec<ReviewGate>,
@@ -125,5 +160,25 @@ mod tests {
         assert_eq!(project.ship.line_limit, 600);
         assert_eq!(project.tracker.key_prefix, "RUR");
         assert_eq!(project.gates["check"], ["./x", "check"]);
+    }
+
+    #[test]
+    fn the_runner_keys_default_to_claude_and_read_each_role() {
+        use super::{Project, Runner};
+        let project = super::load("ruru").unwrap();
+        assert_eq!(project.builder_runner, Runner::Claude);
+        assert_eq!(project.verifier_runner, Runner::Claude);
+        let text = std::fs::read_to_string(super::ninox_root().join("projects/ruru.toml")).unwrap();
+        let text = format!("builder_runner = \"codex\"\nverifier_runner = \"grok\"\n{text}");
+        let project: Project = toml::from_str(&text).unwrap();
+        assert_eq!(project.builder_runner, Runner::Codex);
+        assert_eq!(project.verifier_runner, Runner::Grok);
+        assert!(toml::from_str::<Project>(&text.replace("grok\"", "gpt\"")).is_err());
+        assert_eq!(Runner::parse("grok"), Ok(Runner::Grok));
+        assert!(
+            Runner::parse("x")
+                .unwrap_err()
+                .contains("claude, codex or grok")
+        );
     }
 }
