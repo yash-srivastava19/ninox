@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Project, Runner, Watch};
@@ -159,6 +160,14 @@ fn gate_tmpdir(project: &Project) -> PathBuf {
     cache_dir(project).join("tmp")
 }
 
+fn expand_private(part: &str, private: &BTreeMap<String, PathBuf>) -> String {
+    private
+        .iter()
+        .fold(part.replace("{tree}", "."), |part, (key, path)| {
+            part.replace(&format!("{{{key}}}"), &path.to_string_lossy())
+        })
+}
+
 fn applies(paths: &[String], touched: &[String]) -> bool {
     paths.is_empty()
         || touched
@@ -197,15 +206,10 @@ fn run_gate(
         vars.push(("PR_BODY".to_string(), body.to_string()));
     }
     let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let bench = project
-        .private
-        .get("bench")
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let command: Vec<String> = gate
         .command
         .iter()
-        .map(|part| part.replace("{bench}", &bench).replace("{tree}", "."))
+        .map(|part| expand_private(part, &project.private))
         .collect();
     let (program, args) = command.split_first().ok_or("empty gate command")?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -605,10 +609,25 @@ mod lock_tests {
 
 #[cfg(test)]
 mod gate_path_tests {
-    use super::applies;
+    use super::{applies, expand_private};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn a_gate_command_names_any_private_folder_and_the_tree() {
+        let private = BTreeMap::from([
+            ("bench".to_string(), PathBuf::from("/b")),
+            ("verify".to_string(), PathBuf::from("/v")),
+        ]);
+        assert_eq!(
+            expand_private("{verify}/verify.sh", &private),
+            "/v/verify.sh"
+        );
+        assert_eq!(expand_private("{bench}/h.py {tree}", &private), "/b/h.py .");
     }
 
     #[test]
