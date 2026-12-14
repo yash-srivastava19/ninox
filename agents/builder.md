@@ -14,6 +14,10 @@ Read {brief} in full before any work. It holds the rules for every build.
 
 {rules}
 
+## Checks
+
+From your worktree, run `{ninox} {project} gates {gates}` to batch the brief's standard checks. Use the short diagnostics first and read only the relevant lines of a saved log when you need more detail. Keep any issue-specific checks from the brief.
+
 ## Limits
 
 - Touch at most {max_files} files. `ninox {project} checkpoint` fails past that, so split the issue and report instead.

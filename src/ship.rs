@@ -101,13 +101,7 @@ fn titled(subject: &str, issue: Option<&str>) -> String {
 fn gates(project: &Project) -> Result<Vec<String>, String> {
     let mut report = Vec::new();
     for name in &project.ship.gates {
-        let command = project
-            .gates
-            .get(name)
-            .ok_or_else(|| format!("ship gate `{name}` is not defined under [gates]"))?;
-        let (program, args) = command.split_first().ok_or("empty gate command")?;
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let outcome = run::capture(program, &args, &project.path)?;
+        let outcome = crate::gates::capture(project, name, &project.path)?;
         if !outcome.ok {
             report.push(format!("FAIL {name}\n{}", run::salient(&outcome.output)));
         }

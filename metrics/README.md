@@ -25,3 +25,9 @@ Live rows go to `~/.cache/ninox/<project>/ledger.jsonl`, one JSON line per step,
 | `source` | `live` or `backfill` |
 | `finding` | backfill ship rows only: a bug caught before landing |
 | `lead_changed_commits` | land rows only: commits on the PR head after the head in the ship row, null if no ship row |
+
+## Worker checks
+
+From the ticket worktree, run `ninox ruru gates check lint` using the Ninox binary named in the builder prompt. With no gate names, `gates` runs the configured ship gates. An explicit list runs the named project gates in the given order and reports each result. The command exits nonzero if any gate fails and prints the directory containing numbered logs for commands that ran. Each failure preview is capped at 2,000 characters. The logs contain the output emitted by `./x`, which can summarize its own subprocesses.
+
+See the [scorecard](scorecard.md#worker-gate-benchmark-2026-11-27) for the gate benchmark and worker replay protocol.

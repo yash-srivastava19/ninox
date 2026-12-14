@@ -52,7 +52,15 @@ fn render(project: &Project, id: &str, title: &str, description: &str, tree: &Pa
     let template = include_str!("../agents/builder.md");
     let rules = rule_lines(include_str!("../learn/rules.md"));
     let builder = &project.builder;
+    let executable = std::env::current_exe()
+        .map(|path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''")))
+        .unwrap_or_else(|_| "ninox".to_string());
     template
+        .replace("{ninox}", &executable)
+        .replace(
+            "{gates}",
+            &project.gates.keys().cloned().collect::<Vec<_>>().join(" "),
+        )
         .replace("{issue}", id)
         .replace("{title}", title)
         .replace("{description}", description)
@@ -85,6 +93,7 @@ mod tests {
         let prompt = render(&project, "RUR-9", "Do x", "Details", Path::new("/w/rur-9"));
         assert!(prompt.contains("RUR-9: Do x") && prompt.contains("Details"));
         assert!(prompt.contains("at most 25 files") && prompt.contains("/w/rur-9"));
+        assert!(prompt.contains("ruru gates check lint"));
         assert!(!prompt.contains('{'), "{prompt}");
         assert!(prompt.contains("emitted C text") && prompt.contains("checkpoint --check"));
     }

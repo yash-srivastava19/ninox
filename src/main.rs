@@ -2,6 +2,7 @@ mod checkpoint;
 mod config;
 mod dispatch;
 mod forge;
+mod gates;
 mod git;
 mod issue;
 mod land;
@@ -21,6 +22,7 @@ type Handler = fn(&Project, &[String]) -> Result<(), String>;
 const COMMANDS: &[(&str, Handler)] = &[
     ("checkpoint", checkpoint::run),
     ("dispatch", dispatch::run),
+    ("gates", gates::run),
     ("issue", issue::run),
     ("land", land::run),
     ("ledger", ledger::run),
