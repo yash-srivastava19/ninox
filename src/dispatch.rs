@@ -75,6 +75,8 @@ const SANDBOXED_GIT: &str = "
 ## Git in this runner
 
 Your sandbox keeps git's own files read-only, so `git fetch`, `git commit` and `ninox checkpoint` fail here. Skip them: the worktree already starts from the latest base, and ninox commits everything you leave in the worktree as a checkpoint when you exit. Read-only git commands (`status`, `diff`, `log`) work. The checkpoint and commit rules above don't apply to you; quote `git status --short` in the handoff instead of `checkpoint --check`.
+
+Heavy commands (`./x check`, `./x fuzz`, `./x sanitize`) take a machine-wide lock and may wait up to an hour while another job runs. Waiting is normal: let the command wait, and never report the wait as a blocker.
 ";
 
 fn parse_args(project: &Project, args: &[String]) -> Result<(String, Runner), String> {
