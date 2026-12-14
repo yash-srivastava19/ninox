@@ -84,6 +84,12 @@ paths = [
     "runtime/",
 ]
 
+[[review.gates]]
+name = "verify"
+command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/verify.sh"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+paths = ["compiler/src/check/", "compiler/src/emit_c", "runtime/"]
+
 [[review.watch]]
 name = "run output of existing goldens"
 prefix = "compiler/tests/cases/"
@@ -107,6 +113,7 @@ env_var = "LINEAR_API_KEY"
 # Private paths: run from a sibling repo, never read by ninox itself.
 [private]
 bench = "../ruru-bench"
+verify = "../ruru-verify"
 holdouts = "../ruru-bench/holdouts"
 
 [docs]
