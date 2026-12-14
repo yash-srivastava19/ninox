@@ -29,6 +29,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let title = titled(subject, issue.map(String::as_str));
 
     let root = project.path.as_path();
+    refuse_main_checkout(crate::git::is_linked_worktree(root)?, root)?;
     let branch = current_branch(root)?;
     let main = project.base.rsplit('/').next().unwrap_or("main");
     let target = if branch == main {
@@ -49,7 +50,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             ],
         )?,
     )?;
-    refuse_strays(&strays(&untracked_files(root)?, &tracked_top_level(root)?))?;
+    refuse_strays(&stray_paths(root)?)?;
     refuse_oversized(ship.line_limit, diff_size(project)?)?;
 
     let report = gates(project)?;
@@ -138,6 +139,21 @@ fn refuse_nothing_to_ship(staged: bool, ahead: usize) -> Result<(), String> {
     } else {
         Err("not shipped, no changes and no commits ahead of the base".to_string())
     }
+}
+
+fn refuse_main_checkout(linked: bool, root: &Path) -> Result<(), String> {
+    if linked {
+        Ok(())
+    } else {
+        Err(format!(
+            "not shipped, {} is a main checkout; ship runs only in a worktree, so set NINOX_PATH to one",
+            root.display()
+        ))
+    }
+}
+
+pub(crate) fn stray_paths(root: &Path) -> Result<Vec<String>, String> {
+    Ok(strays(&untracked_files(root)?, &tracked_top_level(root)?))
 }
 
 fn untracked_files(root: &Path) -> Result<Vec<String>, String> {
@@ -374,12 +390,20 @@ fn body(ship: &Ship, issue: &str, subject: &str) -> String {
 mod tests {
     use super::titled;
     use super::{
-        branch_name, counted_lines, issue_number, refuse_bad_commit_subjects,
+        branch_name, counted_lines, issue_number, refuse_bad_commit_subjects, refuse_main_checkout,
         refuse_nothing_to_ship, refuse_oversized, refuse_strays, strays, validate_subject,
     };
     use crate::config::Ship;
 
     const LIMIT: usize = 600;
+
+    #[test]
+    fn ship_refuses_a_main_checkout() {
+        let root = std::path::Path::new("/r/ruru");
+        assert!(refuse_main_checkout(true, root).is_ok());
+        let refused = refuse_main_checkout(false, root).unwrap_err();
+        assert!(refused.contains("/r/ruru") && refused.contains("worktree"));
+    }
     const CASES: &str = "compiler/tests/cases/";
 
     #[test]

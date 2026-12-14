@@ -8,7 +8,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let check_only = args.iter().any(|arg| arg == "--check");
     let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--check").collect();
     let tree = match paths.as_slice() {
-        [] => std::env::current_dir().map_err(|error| error.to_string())?,
+        [] => project.path.clone(),
         [path] => Path::new(path.as_str()).to_path_buf(),
         _ => {
             return Err(format!(
@@ -28,6 +28,13 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             "not checkpointed, {} files touched against a limit of {limit}, split the issue and report\n{}",
             touched.len(),
             touched.iter().cloned().collect::<Vec<_>>().join("\n")
+        ));
+    }
+    let strays = crate::ship::stray_paths(&tree)?;
+    if !strays.is_empty() {
+        return Err(format!(
+            "not checkpointed, untracked outside the source folders: {}",
+            strays.join(", ")
         ));
     }
     git(&tree, &["add", "-A"])?;
@@ -104,6 +111,24 @@ mod tests {
         let found = touched(&dir, "HEAD").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn an_untracked_build_folder_is_a_stray() {
+        let dir = std::env::temp_dir().join(format!("ninox-cp-stray-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                "git init -q -b main && git config user.email a@b && git config user.name n && mkdir src && echo 1 > src/a && git add src && git commit -qm i && echo 2 > src/b && mkdir build && echo x > build/out",
+            ])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let found = crate::ship::stray_paths(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, ["build"]);
     }
 
     #[test]
