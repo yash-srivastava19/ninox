@@ -31,7 +31,10 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             &project.base,
         ],
     )?;
-    let prompt = render(project, id, &title, &description, &tree);
+    let mut prompt = render(project, id, &title, &description, &tree);
+    if runner != Runner::Claude {
+        prompt.push_str(SANDBOXED_GIT);
+    }
     let file = work.join(format!("{branch}.prompt.md"));
     std::fs::write(&file, prompt).map_err(|error| error.to_string())?;
     let head = git(&tree, &["rev-parse", "HEAD"])?;
@@ -57,11 +60,22 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             }
         };
         let stdout = (runner == Runner::Grok).then_some(last.as_path());
-        run_agent(program, &args, stdin.as_deref(), stdout)?;
+        let ran = run_agent(program, &args, stdin.as_deref(), stdout);
+        let tree_arg = [tree.to_string_lossy().into_owned()];
+        if let Err(error) = crate::checkpoint::run(project, &tree_arg) {
+            println!("{error}");
+        }
+        ran?;
         println!("{}", last.display());
     }
     Ok(())
 }
+
+const SANDBOXED_GIT: &str = "
+## Git in this runner
+
+Your sandbox keeps git's own files read-only, so `git fetch`, `git commit` and `ninox checkpoint` fail here. Skip them: the worktree already starts from the latest base, and ninox commits everything you leave in the worktree as a checkpoint when you exit. Read-only git commands (`status`, `diff`, `log`) work. The checkpoint and commit rules above don't apply to you; quote `git status --short` in the handoff instead of `checkpoint --check`.
+";
 
 fn parse_args(project: &Project, args: &[String]) -> Result<(String, Runner), String> {
     match args {
