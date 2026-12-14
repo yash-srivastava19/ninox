@@ -49,11 +49,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         let writable = [PathBuf::from(common.trim()), cache_dir(project)];
         let model = std::env::var("NINOX_MODEL").ok().filter(|m| !m.is_empty());
         let (program, args, stdin) = match runner {
-            Runner::Grok => (
-                "grok",
-                grok_args(&tree, &file, &writable, model.as_deref()),
-                None,
-            ),
+            Runner::Grok => ("grok", grok_args(&tree, &file, model.as_deref()), None),
             _ => {
                 let args = codex_args(&tree, &last, &writable, model.as_deref());
                 let prompt = std::fs::read_to_string(&file).map_err(|error| error.to_string())?;
@@ -114,14 +110,11 @@ pub fn codex_args(
 }
 
 /// `grok` headless with allow rules, not `--always-approve`: edits only under the worktree,
-/// cargo, git (never push), ninox and the project's `./x`; `dontAsk` denies the rest. Its
-/// sandbox profile is left at the default. The reply on stdout becomes the last message.
-pub fn grok_args(
-    tree: &Path,
-    prompt: &Path,
-    writable: &[PathBuf],
-    model: Option<&str>,
-) -> Vec<String> {
+/// cargo, git (never push), ninox and the project's `./x`; `dontAsk` denies the rest. grok
+/// refuses `--add-dir` ("a session works only in its cwd"), so it gets no extra folders; its
+/// commits reach the repo's git dir through `Bash(git *)`. The reply on stdout becomes the
+/// last message.
+pub fn grok_args(tree: &Path, prompt: &Path, model: Option<&str>) -> Vec<String> {
     let tree = tree.to_string_lossy();
     let mut args = [
         "--cwd",
@@ -132,9 +125,6 @@ pub fn grok_args(
     ]
     .map(String::from)
     .to_vec();
-    for dir in paths(writable) {
-        args.extend(["--add-dir".to_string(), dir]);
-    }
     let allow = [
         format!("Edit({tree}/**)"),
         format!("Write({tree}/**)"),
@@ -265,13 +255,7 @@ mod tests {
 
     #[test]
     fn grok_gets_allow_rules_for_the_worktree_never_a_blanket_approval() {
-        let args = grok_args(
-            Path::new("/w/a"),
-            Path::new("/w/a.prompt.md"),
-            &[],
-            Some("m"),
-        )
-        .join(" ");
+        let args = grok_args(Path::new("/w/a"), Path::new("/w/a.prompt.md"), Some("m")).join(" ");
         assert!(args.contains("--permission-mode dontAsk --disable-web-search"));
         assert!(args.contains("--allow Edit(/w/a/**) --allow Write(/w/a/**)"));
         assert!(
@@ -279,6 +263,7 @@ mod tests {
                 && args.contains("-m m --prompt-file /w/a.prompt.md")
         );
         assert!(!args.contains("always-approve") && !args.contains("bypass"));
+        assert!(!args.contains("--add-dir"));
     }
 
     #[test]

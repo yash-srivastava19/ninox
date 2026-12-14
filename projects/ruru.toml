@@ -2,6 +2,8 @@ name = "ruru"
 path = "../ruru"
 github = "yash-srivastava19/ruru"
 base = "origin/main"
+builder_runner = "codex"
+verifier_runner = "grok"
 
 # Gates are commands run from `path`. Success prints one line; ninox shows only failing lines.
 [gates]
