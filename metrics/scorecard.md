@@ -42,3 +42,25 @@ Builder and verifier agents tied to the ticket's branch. Tokens are counted from
 | RUR-288 | 2 | 81 | 162 | 5,501,705 | 159,815 | 41,055 |
 
 RUR-208 counts a third agent: the builder `ruru-lead` stopped early.
+
+## Runner trial: codex builds, grok verifies, 2026-12-14 to 2026-12-16
+
+Five `ruru` issues. Tokens are codex's own "tokens used" lines, summed over every round. They can't be compared with the Claude table above, which counts cache reads.
+
+| Issue | PR | Rework rounds | codex tokens | What went wrong, and who caught it | grok's run |
+|---|---|---|---|---|---|
+| RUR-364 parser fuzzer | #234 | 3 | 152,290 | 23 inputs a minute, a generated file importing itself, a crash on a NUL byte (review) | refused by the API (403), no report |
+| RUR-409 parser hints | #235 | 2 | 102,391 | a misleading hint (review); a valid program refused (grok, after CI passed) | full report, 4 findings |
+| RUR-417 `mut` parameter | #236 | 1 | 40,446 | a written-only local no longer reported (review) | refused by the API (403) after 84 programs |
+| RUR-414 `Error` hint | #237 | 0 | 38,513 | formatting (gate) | stopped on a permission after 155 programs, no report |
+| RUR-418 `./x hints` | #238 | 1 | 27,864 | guessed from source text, incomplete (codex said so itself) | not run, no compiler change |
+
+Wall time wasn't recorded per issue: the runs queued behind the machine lock, so it would measure the queue.
+
+After the trial, codex stopped twice on RUR-422 (a change at about 25 call sites) without editing a file, the second time with the full design in the brief.
+
+### What it says
+
+- **codex: keep, for small issues.** It's cheap and follows an exact brief. Four of five needed rework, so each PR needs a review that writes its own programs. Wide changes go to a Claude builder.
+- **grok: keep as a program writer, not as a judge.** One of four runs ended in a report, but that one found a regression CI and the goldens missed, and the other two that wrote programs left 239 useful ones.
+- **The check that worked every time** was running a set of programs on main and on the branch, and comparing accept or refuse. It needs no model, so it should be a `ninox ruru review` gate.
