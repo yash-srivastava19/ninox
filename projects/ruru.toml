@@ -90,6 +90,12 @@ command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/verify.sh"]
 env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
 paths = ["compiler/src/check/", "compiler/src/emit_c", "runtime/"]
 
+[[review.gates]]
+name = "prove-fails"
+command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/prove-fails.sh"]
+env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
+paths = ["compiler/src/check/concurrency.rs", "runtime/"]
+
 [[review.watch]]
 name = "run output of existing goldens"
 prefix = "compiler/tests/cases/"
