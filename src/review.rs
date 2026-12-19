@@ -5,6 +5,7 @@ use crate::config::{Project, Runner, Watch};
 use crate::forge;
 use crate::git::git;
 use crate::issue;
+use crate::landing;
 use crate::ledger;
 use crate::pr;
 use crate::run;
@@ -26,7 +27,7 @@ pub struct Assessment {
     pub title: String,
     pub branch: String,
     pub head: String,
-    pub ci: &'static str,
+    pub base: String,
     pub held: Vec<Held>,
     pub report: String,
     pub failures: String,
@@ -88,6 +89,14 @@ pub fn cache_dir(project: &Project) -> PathBuf {
     PathBuf::from(home).join(".cache/ninox").join(&project.name)
 }
 
+pub fn fetch_base(project: &Project) -> Result<String, String> {
+    let (remote, branch) = project.base.split_once('/').unwrap_or(("origin", "main"));
+    git(&project.path, &["fetch", "-q", remote, branch])?;
+    Ok(git(&project.path, &["rev-parse", &project.base])?
+        .trim()
+        .to_string())
+}
+
 pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     let root = project.path.as_path();
     let (remote, branch) = project.base.split_once('/').unwrap_or(("origin", "main"));
@@ -100,10 +109,17 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         root,
         &["fetch", "-q", remote, &format!("pull/{number}/head")],
     )?;
-    let head = git(root, &["rev-parse", "FETCH_HEAD"])?;
+    let head = git(root, &["rev-parse", "FETCH_HEAD"])?.trim().to_string();
+    let listed = view["headRefOid"].as_str().unwrap_or_default();
+    if listed != head {
+        return Err(format!(
+            "refused, changed head: the PR listed {listed}, the fetch gave {head}; rerun"
+        ));
+    }
+    let base = git(root, &["rev-parse", &project.base])?.trim().to_string();
 
-    let tree = Worktree::add(project, number)?;
-    let conflicts = merge(tree.path(), head.trim())?;
+    let tree = Worktree::add(project, number, &base)?;
+    let conflicts = merge(tree.path(), &head)?;
     let touched = if conflicts.is_empty() {
         let names = git(tree.path(), &["diff", "--cached", "--name-only", "HEAD"])?;
         names.lines().map(str::to_string).collect()
@@ -134,7 +150,9 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         .collect();
 
     let ci = pr::ci_state(&view["statusCheckRollup"]);
-    let mut report = vec![verdict(&view, number, &conflicts, &gates, ci)];
+    let missing =
+        landing::missing_required(&view["statusCheckRollup"], &project.review.required_checks);
+    let mut report = vec![verdict(&view, number, &conflicts, &gates, ci, &missing)];
     for held in &held {
         report.push(format!("{}\n{}", held.name, held.files.join("\n")));
     }
@@ -145,8 +163,8 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     Ok(Assessment {
         title: title.to_string(),
         branch: view["headRefName"].as_str().unwrap_or_default().to_string(),
-        head: view["headRefOid"].as_str().unwrap_or_default().to_string(),
-        ci,
+        head,
+        base,
         failures: failure_details(&conflicts, &gates),
         held,
         gates: recorded,
@@ -331,7 +349,7 @@ struct Worktree {
 }
 
 impl Worktree {
-    fn add(project: &Project, number: u32) -> Result<Self, String> {
+    fn add(project: &Project, number: u32, base: &str) -> Result<Self, String> {
         let tree = Worktree {
             root: project.path.clone(),
             path: cache_dir(project).join(format!("tree-{number}")),
@@ -340,14 +358,7 @@ impl Worktree {
         let location = tree.path.to_string_lossy().into_owned();
         git(
             &tree.root,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                &location,
-                &project.base,
-            ],
+            &["worktree", "add", "-q", "--detach", &location, base],
         )?;
         Ok(tree)
     }
@@ -478,6 +489,7 @@ fn verdict(
     conflicts: &[String],
     gates: &[(&str, Gate)],
     ci: &str,
+    missing: &[String],
 ) -> String {
     let state = |gate: &Gate| match gate {
         Gate::Pass => "pass",
@@ -497,6 +509,9 @@ fn verdict(
             .map(|(name, gate)| format!("{name} {}", state(gate))),
     );
     parts.push(format!("ci {ci}"));
+    if !missing.is_empty() {
+        parts.push(format!("missing check {}", missing.join(", ")));
+    }
     format!(
         "#{} {} (+{} -{}, {} files)\n{}",
         view["number"].as_u64().unwrap_or(number.into()),
