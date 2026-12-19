@@ -106,36 +106,17 @@ fn state_of(check: &Value) -> CheckState {
 }
 
 pub fn checks(rollup: &Value) -> Vec<(String, CheckState)> {
-    let mut latest: Vec<(String, String, String, CheckState)> = Vec::new();
-    for check in rollup.as_array().map_or(&[][..], Vec::as_slice) {
-        let name = check["name"]
-            .as_str()
-            .or_else(|| check["context"].as_str())
-            .unwrap_or_default()
-            .to_string();
-        let workflow = check["workflowName"].as_str().unwrap_or_default();
-        let started = check["startedAt"].as_str().unwrap_or_default();
-        let state = state_of(check);
-        let same = |seen: &(String, String, String, CheckState)| {
-            !name.is_empty() && seen.0 == name && seen.1 == workflow
-        };
-        match latest.iter_mut().find(|seen| same(seen)) {
-            Some(seen) if started >= seen.2.as_str() => {
-                seen.2 = started.to_string();
-                seen.3 = state;
-            }
-            Some(_) => {}
-            None => latest.push((
-                name.clone(),
-                workflow.to_string(),
-                started.to_string(),
-                state,
-            )),
-        }
-    }
-    latest
-        .into_iter()
-        .map(|(name, _, _, state)| (name, state))
+    rollup
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|check| {
+            let name = check["name"]
+                .as_str()
+                .or_else(|| check["context"].as_str())
+                .unwrap_or_default();
+            (name.to_string(), state_of(check))
+        })
         .collect()
 }
 

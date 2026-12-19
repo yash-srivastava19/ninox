@@ -38,7 +38,7 @@ pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
             "-R",
             &project.github,
             "--json",
-            "number,title,state,headRefName,headRefOid,body,additions,deletions,files,statusCheckRollup",
+            "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,additions,deletions,files,statusCheckRollup",
         ],
         &project.path,
     )?;

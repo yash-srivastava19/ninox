@@ -32,19 +32,19 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         keep_open,
     } = parse_args(project, &known, args)?;
 
-    let assessment = review::assess(project, number)?;
+    let assessment = review::assess(project, number).map_err(refused)?;
     println!("{}", assessment.report);
-    let current = forge::view_pr(project, number)?;
+    let current = forge::view_pr(project, number).map_err(refused)?;
     let rollup = &current["statusCheckRollup"];
     if pr::ci_state(rollup) == "pending" {
-        rerun_stuck(project, rollup)?;
+        rerun_stuck(project, rollup).map_err(refused)?;
     }
-    let current_base = review::fetch_base(project)?;
+    let current_base = review::fetch_base(project).map_err(refused)?;
     let refusal = landing::refusal(&Landing {
-        rollup,
+        view: &current,
         required: &project.review.required_checks,
+        base: &project.base,
         reviewed_head: &assessment.head,
-        current_head: current["headRefOid"].as_str().unwrap_or_default(),
         tested_base: &assessment.base,
         current_base: &current_base,
     });
@@ -55,7 +55,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         &allowed,
     )?;
 
-    forge::squash_merge(project, number, &assessment.title, &assessment.head)?;
+    forge::squash_merge(project, number, &assessment.title, &assessment.head).map_err(refused)?;
     println!("merged #{number}");
     let mut row = review::row(project, number, &assessment);
     row.event = "land".to_string();
@@ -101,6 +101,14 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         ),
     }
     Ok(())
+}
+
+fn refused(error: String) -> String {
+    if error.starts_with("refused") {
+        error
+    } else {
+        format!("refused, could not land: {error}")
+    }
 }
 
 fn rerun_stuck(project: &Project, rollup: &serde_json::Value) -> Result<(), String> {
@@ -209,7 +217,7 @@ fn worktree_for_branch(porcelain: &str, branch: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::Path;
 
-    use super::{Refusal, stop_reason, worktree_for_branch};
+    use super::{Refusal, refused, stop_reason, worktree_for_branch};
     use crate::review::Held;
 
     fn held(flag: &str) -> Vec<Held> {
@@ -239,6 +247,14 @@ mod tests {
     #[test]
     fn a_clean_pr_lands() {
         assert_eq!(stop_reason("", None, &[], &[]), Ok(()));
+    }
+
+    #[test]
+    fn any_other_failure_while_landing_still_says_refused() {
+        let error = refused("gh could not merge PR 7\nHead branch was modified".to_string());
+        assert!(error.lines().next().unwrap().contains("refused"));
+        let own = "refused, changed head: x".to_string();
+        assert_eq!(refused(own.clone()), own);
     }
 
     #[test]

@@ -6,6 +6,10 @@ use crate::pr::{self, CheckState};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
+    Unreadable(&'static str),
+    NotOpen(String),
+    Draft,
+    WrongBase { expected: String, actual: String },
     ChangedHead { reviewed: String, current: String },
     MovedBase { tested: String, current: String },
     MissingCheck(String),
@@ -15,6 +19,15 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Refusal::Unreadable(what) => {
+                write!(out, "refused, PR unreadable: the PR view has no {what}")
+            }
+            Refusal::NotOpen(state) => write!(out, "refused, not open: the PR is {state}"),
+            Refusal::Draft => write!(out, "refused, draft: the PR is a draft"),
+            Refusal::WrongBase { expected, actual } => write!(
+                out,
+                "refused, wrong base: the PR targets {actual}, the project lands on {expected}"
+            ),
             Refusal::ChangedHead { reviewed, current } => write!(
                 out,
                 "refused, changed head: the gates tested {}, the PR is now at {}; rerun land",
@@ -43,11 +56,24 @@ fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
+pub fn base_branch(base: &str) -> &str {
+    base.split_once('/').map_or(base, |(_, branch)| branch)
+}
+
+pub fn wrong_base(view: &Value, base: &str) -> Option<Refusal> {
+    let expected = base_branch(base);
+    let actual = view["baseRefName"].as_str()?;
+    (actual != expected).then(|| Refusal::WrongBase {
+        expected: expected.to_string(),
+        actual: actual.to_string(),
+    })
+}
+
 pub struct Landing<'a> {
-    pub rollup: &'a Value,
+    pub view: &'a Value,
     pub required: &'a [String],
+    pub base: &'a str,
     pub reviewed_head: &'a str,
-    pub current_head: &'a str,
     pub tested_base: &'a str,
     pub current_base: &'a str,
 }
@@ -62,10 +88,32 @@ pub fn missing_required(rollup: &Value, required: &[String]) -> Vec<String> {
 }
 
 pub fn refusal(landing: &Landing) -> Option<Refusal> {
-    if landing.reviewed_head.is_empty() || landing.reviewed_head != landing.current_head {
+    let view = landing.view;
+    let Some(state) = view["state"].as_str() else {
+        return Some(Refusal::Unreadable("state"));
+    };
+    let current_head = view["headRefOid"].as_str().unwrap_or_default();
+    if current_head.is_empty() {
+        return Some(Refusal::Unreadable("head commit"));
+    }
+    if view["baseRefName"].as_str().is_none() {
+        return Some(Refusal::Unreadable("base branch"));
+    }
+    if state != "OPEN" {
+        return Some(Refusal::NotOpen(state.to_string()));
+    }
+    match view["isDraft"].as_bool() {
+        None => return Some(Refusal::Unreadable("draft flag")),
+        Some(true) => return Some(Refusal::Draft),
+        Some(false) => {}
+    }
+    if let Some(wrong) = wrong_base(view, landing.base) {
+        return Some(wrong);
+    }
+    if landing.reviewed_head != current_head {
         return Some(Refusal::ChangedHead {
             reviewed: landing.reviewed_head.to_string(),
-            current: landing.current_head.to_string(),
+            current: current_head.to_string(),
         });
     }
     if landing.tested_base.is_empty() || landing.tested_base != landing.current_base {
@@ -74,28 +122,26 @@ pub fn refusal(landing: &Landing) -> Option<Refusal> {
             current: landing.current_base.to_string(),
         });
     }
-    if let Some(name) = missing_required(landing.rollup, landing.required)
+    let rollup = &view["statusCheckRollup"];
+    if let Some(name) = missing_required(rollup, landing.required)
         .into_iter()
         .next()
     {
         return Some(Refusal::MissingCheck(name));
     }
-    pr::checks(landing.rollup)
+    pr::checks(rollup)
         .into_iter()
-        .find(|(name, state)| {
-            let required = landing.required.contains(name);
-            match state {
-                CheckState::Passed => false,
-                CheckState::Skipped | CheckState::Neutral => required,
-                _ => true,
-            }
+        .find(|(name, state)| match state {
+            CheckState::Passed => false,
+            CheckState::Skipped | CheckState::Neutral => landing.required.contains(name),
+            _ => true,
         })
         .map(|(name, state)| Refusal::CheckNotPassing { name, state })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Landing, Refusal, refusal};
+    use super::{Landing, Refusal, refusal, wrong_base};
     use crate::pr::CheckState;
     use serde_json::{Value, json};
 
@@ -113,17 +159,6 @@ mod tests {
         vec!["build".to_string(), "test".to_string()]
     }
 
-    fn decide(rollup: &Value, required: &[String]) -> Option<Refusal> {
-        refusal(&Landing {
-            rollup,
-            required,
-            reviewed_head: "aaa",
-            current_head: "aaa",
-            tested_base: "bbb",
-            current_base: "bbb",
-        })
-    }
-
     fn green() -> Vec<Value> {
         vec![
             run("build", "SUCCESS", "2026-01-01T00:00:00Z"),
@@ -131,21 +166,41 @@ mod tests {
         ]
     }
 
+    fn view(checks: Vec<Value>) -> Value {
+        json!({"state": "OPEN", "isDraft": false, "baseRefName": "main",
+               "headRefOid": "aaa", "statusCheckRollup": checks})
+    }
+
+    fn decide_view(view: &Value, required: &[String]) -> Option<Refusal> {
+        refusal(&Landing {
+            view,
+            required,
+            base: "origin/main",
+            reviewed_head: "aaa",
+            tested_base: "bbb",
+            current_base: "bbb",
+        })
+    }
+
+    fn decide(checks: Vec<Value>, required: &[String]) -> Option<Refusal> {
+        decide_view(&view(checks), required)
+    }
+
     #[test]
     fn all_required_checks_passing_lands() {
-        assert_eq!(decide(&json!(green()), &required()), None);
+        assert_eq!(decide(green(), &required()), None);
     }
 
     #[test]
     fn a_skipped_extra_check_is_fine() {
         let mut checks = green();
         checks.push(run("draft-release", "SKIPPED", "2026-01-01T00:00:00Z"));
-        assert_eq!(decide(&json!(checks), &required()), None);
+        assert_eq!(decide(checks, &required()), None);
     }
 
     #[test]
     fn a_missing_required_check_is_refused_by_name() {
-        let refused = decide(&json!([green()[0].clone()]), &required()).unwrap();
+        let refused = decide(vec![green()[0].clone()], &required()).unwrap();
         assert_eq!(refused, Refusal::MissingCheck("test".to_string()));
         assert_eq!(refused.to_string(), "refused, missing check: test");
     }
@@ -153,7 +208,7 @@ mod tests {
     #[test]
     fn no_checks_at_all_is_refused_when_some_are_required() {
         assert_eq!(
-            decide(&json!([]), &required()),
+            decide(vec![], &required()),
             Some(Refusal::MissingCheck("build".to_string()))
         );
     }
@@ -168,11 +223,11 @@ mod tests {
             ("TIMED_OUT", CheckState::TimedOut),
             ("FAILURE", CheckState::Failed),
         ] {
-            let checks = json!([
+            let checks = vec![
                 run("build", "SUCCESS", "2026-01-01T00:00:00Z"),
-                run("test", conclusion, "2026-01-01T00:00:00Z")
-            ]);
-            let refused = decide(&checks, &required()).unwrap();
+                run("test", conclusion, "2026-01-01T00:00:00Z"),
+            ];
+            let refused = decide(checks, &required()).unwrap();
             assert_eq!(
                 refused,
                 Refusal::CheckNotPassing {
@@ -193,40 +248,69 @@ mod tests {
         for conclusion in ["FAILURE", "", "CANCELLED", "TIMED_OUT"] {
             let mut checks = green();
             checks.push(run("lint", conclusion, "2026-01-01T00:00:00Z"));
-            assert!(decide(&json!(checks), &required()).is_some());
+            assert!(decide(checks, &required()).is_some());
         }
     }
 
     #[test]
     fn a_project_without_a_list_still_refuses_failed_and_pending_checks() {
-        let failed = json!([run("a", "FAILURE", "2026-01-01T00:00:00Z")]);
-        assert!(decide(&failed, &[]).is_some());
-        let pending = json!([run("a", "", "2026-01-01T00:00:00Z")]);
-        assert!(decide(&pending, &[]).is_some());
-        assert_eq!(decide(&json!([]), &[]), None);
+        assert!(decide(vec![run("a", "FAILURE", "2026-01-01T00:00:00Z")], &[]).is_some());
+        assert!(decide(vec![run("a", "", "2026-01-01T00:00:00Z")], &[]).is_some());
+        assert_eq!(decide(vec![], &[]), None);
     }
 
     #[test]
-    fn a_rerun_replaces_the_earlier_result() {
+    fn a_pass_never_hides_a_failure_or_a_queued_rerun() {
+        let cases = [
+            (
+                "FAILURE",
+                "2026-01-01T10:00:00Z",
+                "SUCCESS",
+                "2026-01-01T10:00:01Z",
+            ),
+            (
+                "SUCCESS",
+                "2026-01-01T10:00:00Z",
+                "FAILURE",
+                "2026-01-01T10:00:01Z",
+            ),
+            (
+                "FAILURE",
+                "2026-01-01T10:00:00Z",
+                "SUCCESS",
+                "2026-01-01T10:00:00Z",
+            ),
+            (
+                "SUCCESS",
+                "2026-01-01T10:00:00Z",
+                "",
+                "0001-01-01T00:00:00Z",
+            ),
+        ];
+        for (first, at, second, then) in cases {
+            let mut checks = green();
+            checks.push(run("test", first, at));
+            checks.push(run("test", second, then));
+            assert!(
+                decide(checks.clone(), &required()).is_some(),
+                "{first} {second}"
+            );
+            assert!(decide(checks, &[]).is_some(), "{first} {second} unlisted");
+        }
+    }
+
+    #[test]
+    fn a_required_check_passes_only_if_every_entry_with_its_name_passed() {
         let mut checks = green();
-        checks.push(run("test", "FAILURE", "2025-12-31T00:00:00Z"));
-        assert_eq!(decide(&json!(checks), &required()), None);
-        let mut checks = green();
-        checks.push(run("test", "FAILURE", "2026-01-02T00:00:00Z"));
-        assert!(decide(&json!(checks), &required()).is_some());
+        checks.push(run("test", "SKIPPED", "2026-01-01T00:00:00Z"));
+        assert!(decide(checks, &required()).is_some());
     }
 
     #[test]
     fn a_changed_head_is_refused_with_both_commits() {
-        let refused = refusal(&Landing {
-            rollup: &json!(green()),
-            required: &required(),
-            reviewed_head: "aaa",
-            current_head: "ccc",
-            tested_base: "bbb",
-            current_base: "bbb",
-        })
-        .unwrap();
+        let mut changed = view(green());
+        changed["headRefOid"] = json!("ccc");
+        let refused = decide_view(&changed, &required()).unwrap();
         assert_eq!(
             refused.to_string(),
             "refused, changed head: the gates tested aaa, the PR is now at ccc; rerun land"
@@ -236,10 +320,10 @@ mod tests {
     #[test]
     fn a_moved_base_is_refused_with_both_commits() {
         let refused = refusal(&Landing {
-            rollup: &json!(green()),
+            view: &view(green()),
             required: &required(),
+            base: "origin/main",
             reviewed_head: "aaa",
-            current_head: "aaa",
             tested_base: "bbb",
             current_base: "ddd",
         })
@@ -251,23 +335,65 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_head_or_base_is_refused() {
-        let rollup = json!(green());
-        let landing = |head: &'static str, base: &'static str| Landing {
-            rollup: &rollup,
+    fn a_pr_aimed_at_another_branch_is_refused() {
+        let mut other = view(green());
+        other["baseRefName"] = json!("release");
+        let refused = decide_view(&other, &required()).unwrap();
+        assert_eq!(
+            refused.to_string(),
+            "refused, wrong base: the PR targets release, the project lands on main"
+        );
+        assert!(wrong_base(&other, "origin/main").is_some());
+        assert!(wrong_base(&view(green()), "origin/main").is_none());
+    }
+
+    #[test]
+    fn a_pr_that_is_no_longer_open_is_refused() {
+        for state in ["MERGED", "CLOSED"] {
+            let mut gone = view(green());
+            gone["state"] = json!(state);
+            assert_eq!(
+                decide_view(&gone, &required()).unwrap().to_string(),
+                format!("refused, not open: the PR is {state}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_draft_is_refused() {
+        let mut draft = view(green());
+        draft["isDraft"] = json!(true);
+        assert_eq!(
+            decide_view(&draft, &required()).unwrap().to_string(),
+            "refused, draft: the PR is a draft"
+        );
+    }
+
+    #[test]
+    fn an_empty_or_partial_view_says_it_could_not_be_read() {
+        for broken in [
+            json!({}),
+            json!({"state": "OPEN"}),
+            json!({"state": "OPEN", "headRefOid": "", "baseRefName": "main", "isDraft": false}),
+            json!({"state": "OPEN", "headRefOid": "aaa", "isDraft": false}),
+            json!({"state": "OPEN", "headRefOid": "aaa", "baseRefName": "main"}),
+        ] {
+            let refused = decide_view(&broken, &[]).unwrap();
+            assert!(matches!(refused, Refusal::Unreadable(_)), "{broken}");
+            assert!(refused.to_string().starts_with("refused, PR unreadable"));
+        }
+    }
+
+    #[test]
+    fn an_unknown_tested_base_is_refused() {
+        let refused = refusal(&Landing {
+            view: &view(green()),
             required: &[],
-            reviewed_head: head,
-            current_head: head,
-            tested_base: base,
-            current_base: base,
-        };
-        assert!(matches!(
-            refusal(&landing("", "b")),
-            Some(Refusal::ChangedHead { .. })
-        ));
-        assert!(matches!(
-            refusal(&landing("a", "")),
-            Some(Refusal::MovedBase { .. })
-        ));
+            base: "origin/main",
+            reviewed_head: "aaa",
+            tested_base: "",
+            current_base: "",
+        });
+        assert!(matches!(refused, Some(Refusal::MovedBase { .. })));
     }
 }

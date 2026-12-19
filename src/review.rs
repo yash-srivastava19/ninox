@@ -102,6 +102,9 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     let (remote, branch) = project.base.split_once('/').unwrap_or(("origin", "main"));
     let _lock = Lock::take(&cache_dir(project).join("locks"), number)?;
     let view = forge::view_pr(project, number)?;
+    if let Some(wrong) = landing::wrong_base(&view, &project.base) {
+        return Err(wrong.to_string());
+    }
     let title = view["title"].as_str().unwrap_or_default();
     let body = view["body"].as_str().unwrap_or_default();
     git(root, &["fetch", "-q", remote, branch])?;
@@ -111,6 +114,9 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     )?;
     let head = git(root, &["rev-parse", "FETCH_HEAD"])?.trim().to_string();
     let listed = view["headRefOid"].as_str().unwrap_or_default();
+    if listed.is_empty() {
+        return Err("refused, PR unreadable: the PR view has no head commit".to_string());
+    }
     if listed != head {
         return Err(format!(
             "refused, changed head: the PR listed {listed}, the fetch gave {head}; rerun"
