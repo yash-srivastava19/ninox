@@ -1,6 +1,6 @@
 # 002: replay old issues to test a change to the builder brief
 
-Status: proposed. Nothing has run.
+Status: blocked. `ruru-research` [found answer leaks](https://github.com/yash-srivastava19/ninox/pull/43#issuecomment-7861110338) in this design: local clones keep the fix commits, the installed compiler is newer than the task, and `learn/rules.md` was written from some of the tasks. Its cost and power figures are also too optimistic. Only isolation and task validation may go ahead, and only after this page is rewritten to fix those points.
 
 ## Question
 

@@ -121,28 +121,31 @@ def merged(since, until):
 
 
 def autoland(since, until):
-    seen, failed = set(), set()
+    """Returns PRs tried and the kind of every failed attempt."""
+    seen, kinds = set(), collections.Counter()
+    failed = set()
     for line in Path(CACHE, "autoland.log").read_text().splitlines():
-        m = re.match(r"(\S+ \S+) #(\d+) (MERGED|FAILED)", line)
+        m = re.match(r"(\S+ \S+) #(\d+) (MERGED|FAILED)(.*)", line)
         if m and since <= dt.datetime.fromisoformat(m[1]).astimezone() < until:
             seen.add(m[2])
             if m[3] == "FAILED":
                 failed.add(m[2])
-    return len(seen) - len(failed), len(seen)
+                detail = m[4].strip(": ")
+                gate_failed = " FAIL" in detail or "ci fail" in detail or detail and "merge clean" not in detail
+                kinds["conflict" if "CONFLICT" in detail else "gate" if gate_failed else "setup"] += 1
+    return len(seen) - len(failed), len(seen), kinds
 
 
-def dispatched(since, until):
-    """Spans from each dispatch to that ticket's next ship. An unshipped ticket runs to the end of the range."""
-    rows = sorted((r for r in records(CACHE + "/ledger.jsonl") if r["event"] in ("dispatch", "ship")), key=lambda r: r["ts"])
-    started, spans = {}, []
-    for r in rows:
-        t = parse(r["ts"])
-        if r["event"] == "dispatch":
-            started.setdefault(r["ticket"], t)
-        elif r["ticket"] in started:
-            spans.append((started.pop(r["ticket"]), t))
-    spans += [(t, until) for t in started.values()]
-    return [(max(a, since), min(b, until)) for a, b in spans if a < until and b > since]
+def changed_after_ship(since, until):
+    """Returns landed PRs that needed a second ship or lead commits, and all landed PRs that have a ship row."""
+    ships, landed = collections.Counter(), {}
+    for r in records(CACHE + "/ledger.jsonl"):
+        if r["event"] == "ship" and r["pr"]:
+            ships[r["pr"]] += 1
+        if r["event"] == "land" and since <= parse(r["ts"]) < until:
+            landed[r["pr"]] = r.get("lead_changed_commits") or 0
+    known = [pr for pr in landed if ships[pr]]
+    return sum(ships[pr] > 1 or landed[pr] > 0 for pr in known), len(known)
 
 
 def ready_issues():
@@ -186,17 +189,16 @@ def main():
     busy = sum(hours.values())
     lead_days = len({t.astimezone().date() for t in lead})
     prs = len(merged(since, until))
-    ok, tried = autoland(since, until)
+    ok, tried, kinds = autoland(since, until)
+    again, landed = changed_after_ship(since, until)
     ctx = [v for role, v in calls.values() if role == "lead"]
     built = codex + sum(v for role, v in calls.values() if role == "builder")
     rate = lambda a, b, n=2: round(a / b, n) if b else None
     emit("ruru_prs_merged", prs, "higher")
     emit("prs_per_lead_day", rate(prs, lead_days, 1), "higher", lead_days=lead_days)
     emit("builder_hours_with_2_or_more", rate(sum(h for n, h in hours.items() if n > 1), busy), "higher", builder_hours=round(busy, 1))
-    open_hours = hours_at(dispatched(since, until))
-    open_total = sum(open_hours.values())
-    emit("dispatched_hours_with_2_or_more", rate(sum(h for n, h in open_hours.items() if n > 1), open_total), "higher", open_hours=round(open_total, 1))
-    emit("landed_without_failure", rate(ok, tried), "higher", n=f"{ok}/{tried}")
+    emit("landed_without_failure", rate(ok, tried), "higher", n=f"{ok}/{tried}", failed_attempts=dict(kinds))
+    emit("prs_changed_after_first_ship", rate(again, landed), "lower", n=f"{again}/{landed}")
     emit("lead_input_mtok_per_pr", rate(sum(ctx) / 1e6, prs, 1), "lower")
     emit("builder_input_mtok_per_pr", rate(built / 1e6, prs, 1), "lower", codex_mtok=round(codex / 1e6, 1))
     emit("lead_median_context_k", round(statistics.median(ctx) / 1000) if ctx else None, "lower", calls=len(ctx))

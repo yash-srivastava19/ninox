@@ -11,7 +11,6 @@ Does keeping five ready issues in Todo let `ruru-lead` keep two builders busy, w
 | | 2026-11-23 to 12-03 | 2026-12-15 to 12-19 |
 |---|---|---|
 | Active builder time with two or more running | 51% of 17.5 h | 14% of 2.0 h |
-| Dispatch-to-ship time with two or more open | 30% of 111.8 h | 5% of 100.8 h |
 | PRs landed without a failed attempt | 28 of 42 | 12 of 13 |
 | Ready builder issues | not recorded | 1 at the start of the trial |
 
@@ -29,7 +28,7 @@ Lock wait is reported without a prediction. It has no baseline, because logging 
 - **Unit:** the issue, for rework, failed landings and lead commits. The day is too noisy: from 2026-11-23, PRs per lead day have mean 5.1 and standard deviation 4.8.
 - **Range:** the first 15 PRs dispatched from 2026-12-19 04:38:47 UTC, or 10 lead days, whichever comes first.
 - **Failures:** every one counts. One caused by the setup has its cause noted.
-- **Exclusions:** RUR-430, dispatched at 04:19:20 UTC, because `ruru-lead` built it without a builder. RUR-428 was dispatched and shipped before the start. Both must be left out of the overlap measures by hand, because `harness.py` still counts their rows.
+- **Exclusions:** RUR-430, dispatched at 04:19:20 UTC, because `ruru-lead` built it without a builder. RUR-428 was dispatched and shipped before the start. Leave RUR-428's builder out of active time by hand.
 - **PRs per day** is reported and decides nothing.
 
 ## Decision
@@ -45,7 +44,8 @@ Lock wait is reported without a prediction. It has no baseline, because logging 
 - "More than 2 of 15" is a weak alarm. It fires 11% of the time at a true failure rate of 8%, and 60% at 20%.
 - The trial issues are small fixes, so they may land more easily than the baseline's.
 - The lead knows about the trial.
-- The two overlap measures err in opposite directions. Active time drops a builder that is silent for over 10 minutes. Dispatch-to-ship time includes nights and abandoned work, and older dispatches are missing from the ledger.
+- Active time drops a builder that is silent for over 10 minutes, as one waiting for the lock is.
+- Gates run about four times slower on battery (see 003), so any comparison of time must be split by power source. `ruru-heavy` has logged it since 2026-12-19.
 
 ## Change log
 
@@ -69,7 +69,9 @@ The first version matched the prompt text. An audit found that it counted 41 age
 |---|---|---|
 | Advisor model, 2026-12-19 | The audit used the same rule it was checking | Blind labels added |
 | Advisor model, 2026-12-19 | Any commit counted as building | Limited to ruru worktrees, with a test |
-| Advisor model, 2026-12-19 | Lock waits look like idle time | Dispatch-to-ship measure added |
+| Advisor model, 2026-12-19 | Lock waits look like idle time | A dispatch-to-ship measure was added, then removed: one ticket made up most of it |
 | Advisor model, 2026-12-19 | Prediction 1 is not an outcome | Relabelled |
-| `ruru-research` | Requested | |
+| `ruru-research`, [2026-12-19](https://github.com/yash-srivastava19/ninox/pull/43#issuecomment-7861110338) | The dispatch measure rested on one stale ticket | Confirmed and removed |
+| `ruru-research` | Landing failures aren't a measure of bad work | Confirmed. Split by cause, with the limit written down |
+| `ruru-research` | Randomize pairs of issues, and time both to landing | Accepted as the next design. This pilot supplies the spread |
 | Yash | Requested | |

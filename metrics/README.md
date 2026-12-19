@@ -13,7 +13,9 @@ It reads Claude and codex transcripts, the autoland log, the heavy lock log, Git
 Limits:
 
 - A builder is a Claude subagent that edited or committed ruru code, or a codex run in a ruru worktree. Verifiers and research agents are not builders.
-- Builder hours leave out any silence over 10 minutes, so long waits for the heavy lock aren't counted. `dispatched_hours_with_2_or_more` counts from dispatch to ship instead, waits and nights included. Read the two together.
+- Builder hours leave out any silence over 10 minutes, so long waits for the heavy lock aren't counted. No metric covers that gap yet.
+- `landed_without_failure` counts failed autoland attempts, not bad work. `failed_attempts` splits them into gate, conflict and setup.
+- `prs_changed_after_first_ship` misses rework done before the first ship. In the runner trial it saw 1 of 4 reworked PRs.
 - `lock_wait_minutes` has data from 2026-12-19.
 - A range with few pull requests is noisy. Compare counts, not only ratios.
 

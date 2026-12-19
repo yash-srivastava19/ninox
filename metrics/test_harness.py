@@ -81,16 +81,17 @@ class Files(unittest.TestCase):
         self.write(".codex/sessions/2026/01/01/a.jsonl", [cwd, codex(0, 100), codex(0, 250, day=2), codex(5, 400, day=2)])
         self.assertEqual(300, h.transcripts(h.day("2026-01-02"), UNTIL)[3])
 
-    def test_a_silent_builder_stays_open_until_its_ticket_ships(self):
-        row = lambda event, ticket, minute: {"event": event, "ticket": ticket, "ts": at(minute)}
-        self.write("ledger.jsonl", [row("dispatch", "A", 0), row("dispatch", "B", 10), row("ship", "A", 40), row("ship", "B", 50)])
-        hours = h.hours_at(h.dispatched(SINCE, UNTIL))
-        self.assertAlmostEqual(0.5, hours[2])
-
     def test_a_pull_request_that_fails_then_merges_counts_as_failed(self):
         noon = dt.datetime(2026, 1, 1, 12).isoformat(" ")
-        self.write("autoland.log", [f"{noon} #1 FAILED: x", f"{noon} #1 MERGED", f"{noon} #2 MERGED", f"{noon} #3 retry (x)"])
-        self.assertEqual((1, 2), h.autoland(SINCE, UNTIL))
+        self.write("autoland.log", [f"{noon} #1 FAILED: merge clean | check FAIL", f"{noon} #1 MERGED", f"{noon} #2 MERGED", f"{noon} #3 retry (x)",
+                                    f"{noon} #4 FAILED: merge CONFLICT a.rs | check skipped", f"{noon} #5 FAILED: ", f"{noon} #6 FAILED: merge clean | check pass | ci pending"])
+        self.assertEqual((1, 5, {"gate": 1, "conflict": 1, "setup": 2}), h.autoland(SINCE, UNTIL))
+
+    def test_lead_commits_and_second_ships_count_as_rework(self):
+        ship = lambda pr: {"event": "ship", "pr": pr, "ticket": "A", "ts": at(0)}
+        land = lambda pr, commits: {"event": "land", "pr": pr, "ticket": "A", "ts": at(9), "lead_changed_commits": commits}
+        self.write("ledger.jsonl", [ship(1), ship(2), ship(2), ship(3), land(1, 0), land(2, 0), land(3, 4), land(4, None)])
+        self.assertEqual((2, 3), h.changed_after_ship(SINCE, UNTIL))
 
 
 if __name__ == "__main__":
