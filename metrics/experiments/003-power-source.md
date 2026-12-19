@@ -32,7 +32,17 @@ Other work on the machine doesn't explain the gap. Two proxies agree:
 
 The second proxy sees silent builds. Neither sees programs outside the sessions, such as a browser.
 
-What remains is profile against battery. The check stays on mains and switches only the profile, in the order performance, power-saver, power-saver, performance, on one commit in the 03:30 nightly run. Prediction: power-saver takes at least 2.5 times as long. If it doesn't, the battery itself is the limit. `ruru-research` drafts the job and `ruru-workflow` reviews it before it's queued.
+What remains is profile against battery. The check stays on mains and switches only the profile, in the order performance, power-saver, power-saver, performance, on one commit in the 03:30 nightly run. Prediction: power-saver takes at least 2.5 times as long. If it doesn't, the battery itself is the limit. `ruru-research` wrote the job, `003-profile-check/power-profile-check`, and `ruru-workflow` reviewed it. It's queued for 2026-12-20. `sandbox-test.sh` beside it runs the job with fake gates and a fake profile switch.
+
+Rules set before the run, on the sum of check, determinism, sanitize and smoke, power-saver over performance:
+
+| Both pairs | Reading |
+|---|---|
+| 2.5 or more | The profile alone is enough |
+| Below 1.5 | The battery matters |
+| Anything else | Unclear, both may matter |
+
+The run is void if the two performance arms differ by more than 15%, and it stops if a gate fails or the laptop leaves mains. The job also samples the clock. If power-saver is slow at a normal clock speed, the explanation above is wrong.
 
 ## What it changes
 
