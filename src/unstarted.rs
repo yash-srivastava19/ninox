@@ -1,9 +1,11 @@
 use serde_json::Value;
 
-use crate::config::{Project, Unstarted};
+use crate::config::{HeldContent, Project, Unstarted};
 use crate::forge;
+use crate::git::git;
 use crate::pr::{self, CheckState};
 use crate::review::Assessment;
+use crate::run;
 use crate::ship;
 
 pub const FLAG: &str = "--without-ci";
@@ -18,30 +20,36 @@ pub fn excused(
             "refused, {FLAG} needs [review.unstarted] in the project file"
         ));
     };
+    let failed = failed(rollup);
+    if failed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let runs = forge::check_runs(project, &assessment.head)?;
     let mut excused = Vec::new();
-    for (index, name) in failed(rollup) {
-        let Some(id) = rollup[index]["detailsUrl"].as_str().and_then(job_id) else {
-            continue;
-        };
-        let job = forge::job(project, id)?;
-        if never_ran(&job, &name, &assessment.head)
-            && refused_for(&forge::annotations(project, id)?, &rule.message)
-        {
+    for (index, name) in failed {
+        if every_attempt_was_refused(project, rule, &assessment.head, &runs, &name)? {
             excused.push(index);
         }
     }
     if excused.is_empty() {
         return Ok(excused);
     }
-    let held = held_back(rule, &assessment.touched);
+    let held = held_back(project, rule, assessment)?;
     if !held.is_empty() {
         return Err(format!(
             "refused, needs CI: these files may behave differently elsewhere\n{}",
             held.join("\n")
         ));
     }
-    ship::validate_subject(&project.ship.commit_scopes, &assessment.title)
-        .map_err(|error| format!("refused, bad title: {error}"))?;
+    let range = format!("{}..{}", assessment.base, assessment.head);
+    let subjects = git(
+        &project.path,
+        &["log", "--no-merges", "--format=%s", &range],
+    )?;
+    for subject in subjects.lines().chain([assessment.title.as_str()]) {
+        ship::validate_subject(&project.ship.commit_scopes, subject)
+            .map_err(|error| format!("refused, bad title or commit: {error}"))?;
+    }
     Ok(excused)
 }
 
@@ -54,9 +62,35 @@ fn failed(rollup: &Value) -> Vec<(usize, String)> {
         .collect()
 }
 
-fn job_id(url: &str) -> Option<&str> {
-    let id = url.split_once("/actions/runs/")?.1.split_once("/job/")?.1;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then_some(id)
+fn every_attempt_was_refused(
+    project: &Project,
+    rule: &Unstarted,
+    head: &str,
+    runs: &[Value],
+    name: &str,
+) -> Result<bool, String> {
+    let ids = attempts(runs, name);
+    for id in &ids {
+        let Some(id) = id else {
+            return Ok(false);
+        };
+        if !never_ran(&forge::job(project, id)?, name, head)
+            || !refused_for(&forge::annotations(project, id)?, &rule.message)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(!ids.is_empty())
+}
+
+fn attempts(runs: &[Value], name: &str) -> Vec<Option<String>> {
+    runs.iter()
+        .filter(|run| run["name"] == name && run["conclusion"] != "success")
+        .map(|run| {
+            let ours = run["app"]["slug"] == "github-actions";
+            run["id"].as_u64().filter(|_| ours).map(|id| id.to_string())
+        })
+        .collect()
 }
 
 fn never_ran(job: &Value, name: &str, head: &str) -> bool {
@@ -68,34 +102,102 @@ fn never_ran(job: &Value, name: &str, head: &str) -> bool {
 }
 
 fn refused_for(annotations: &Value, message: &str) -> bool {
-    annotations.as_array().is_some_and(|notes| {
-        notes
-            .iter()
-            .filter(|note| note["annotation_level"] == "failure")
-            .map(|note| note["message"].as_str().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .as_slice()
-            == [message]
-    })
+    let Some(notes) = annotations.as_array() else {
+        return false;
+    };
+    let counts = |note: &&Value| {
+        note["annotation_level"] != "notice" && note["annotation_level"] != "warning"
+    };
+    let serious: Vec<&Value> = notes.iter().filter(counts).collect();
+    matches!(serious.as_slice(), [note] if note["annotation_level"] == "failure" && note["message"] == message)
 }
 
-fn held_back<'a>(rule: &Unstarted, touched: &'a [String]) -> Vec<&'a str> {
-    let starts = |file: &str, prefixes: &[String]| {
-        prefixes
-            .iter()
-            .any(|prefix| file.starts_with(prefix.as_str()))
-    };
-    touched
+fn held_back(
+    project: &Project,
+    rule: &Unstarted,
+    assessment: &Assessment,
+) -> Result<Vec<String>, String> {
+    let root = &project.path;
+    let mut prefixes = rule.held_paths.clone();
+    if let Some(content) = &rule.held_content {
+        for commit in [&assessment.base, &assessment.head] {
+            for file in matching(project, content, commit)? {
+                prefixes.extend(relatives(&file, &rule.safe_paths));
+            }
+        }
+    }
+    let listed = git(root, &["ls-tree", "-r", &assessment.head])?;
+    let tree: Vec<(&str, &str)> = listed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(entry, file)| (entry.split(' ').next().unwrap_or_default(), file))
+        .collect();
+    Ok(assessment
+        .touched
         .iter()
-        .map(String::as_str)
-        .filter(|file| !starts(file, &rule.safe_paths) || starts(file, &rule.held_paths))
+        .filter(|file| {
+            !is_safe(file, &rule.safe_paths)
+                || prefixes.iter().any(|prefix| file.starts_with(prefix))
+                || !is_plain(file, &tree)
+        })
+        .cloned()
+        .collect())
+}
+
+fn matching(project: &Project, content: &HeldContent, commit: &str) -> Result<Vec<String>, String> {
+    let args = [
+        "grep",
+        "--full-name",
+        "-lE",
+        &content.pattern,
+        commit,
+        "--",
+        &content.files,
+    ];
+    let found = run::capture("git", &args, &project.path)?;
+    if !found.ok && !found.output.trim().is_empty() {
+        return Err(format!("could not search {commit}: {}", found.output));
+    }
+    let start = format!("{commit}:");
+    found
+        .output
+        .lines()
+        .map(|line| {
+            line.strip_prefix(&start)
+                .map(str::to_string)
+                .ok_or_else(|| format!("unreadable search result: {line}"))
+        })
         .collect()
+}
+
+fn is_safe(file: &str, safe: &[String]) -> bool {
+    let hidden = file.split('/').any(|part| part.starts_with('.'));
+    !hidden
+        && safe
+            .iter()
+            .any(|path| file == path || (path.ends_with('/') && file.starts_with(path.as_str())))
+}
+
+fn relatives(file: &str, safe: &[String]) -> Vec<String> {
+    let folder = file.rfind('/').map_or("", |at| &file[..=at]);
+    if folder.is_empty() || safe.iter().any(|path| path == folder) {
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        return vec![format!("{stem}."), format!("{stem}/")];
+    }
+    let name = folder.trim_end_matches('/');
+    vec![format!("{name}/"), format!("{name}.")]
+}
+
+fn is_plain(file: &str, tree: &[(&str, &str)]) -> bool {
+    tree.iter()
+        .filter(|(_, other)| other.eq_ignore_ascii_case(file))
+        .all(|(mode, other)| *other == file && ["100644", "100755"].contains(mode))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{failed, held_back, job_id, never_ran, refused_for};
-    use crate::config::{self, Unstarted};
+    use super::{attempts, failed, is_plain, is_safe, matching, never_ran, refused_for, relatives};
+    use crate::config::{self, HeldContent};
     use serde_json::{Value, json};
 
     const MESSAGE: &str = "The job was not started.";
@@ -162,37 +264,84 @@ mod tests {
     }
 
     #[test]
-    fn a_job_id_comes_only_from_an_actions_url() {
-        let base = "https://github.com/o/r/actions/runs/1/job/";
-        assert_eq!(job_id(&format!("{base}23")), Some("23"));
-        for url in [
-            base.to_string(),
-            format!("{base}2x"),
-            "https://ci.example.com/job/2".to_string(),
+    fn every_attempt_that_did_not_pass_counts() {
+        let run = |id: u64, name: &str, conclusion: Value, app: &str| json!({"id": id, "name": name, "conclusion": conclusion, "app": {"slug": app}});
+        let actions = "github-actions";
+        let runs = [
+            run(1, "test", json!("failure"), actions),
+            run(2, "test", json!("failure"), actions),
+            run(3, "test", json!("success"), actions),
+            run(4, "test", json!(null), actions),
+            run(5, "build", json!("failure"), actions),
+            run(6, "test", json!("failure"), "other-app"),
+        ];
+        let ids = ["1", "2", "4"].map(|id| Some(id.to_string()));
+        assert_eq!(attempts(&runs, "test")[..3], ids);
+        assert_eq!(attempts(&runs, "test")[3], None);
+        assert!(attempts(&runs, "lint").is_empty());
+    }
+
+    #[test]
+    fn a_safe_folder_covers_its_files_and_a_safe_file_only_itself() {
+        let safe = ["src/check.rs", "cases/"].map(str::to_string);
+        for file in ["src/check.rs", "cases/a.rur", "cases/b/main.rur"] {
+            assert!(is_safe(file, &safe), "{file}");
+        }
+        for file in [
+            "src/check.rs.bak",
+            "src/check.rs/x",
+            "cases/.gitattributes",
+            "cases/.x/a",
+            "runtime/a",
+            "\"cases/\\303\"",
         ] {
-            assert_eq!(job_id(&url), None, "{url}");
+            assert!(!is_safe(file, &safe), "{file}");
         }
     }
 
     #[test]
-    fn a_file_is_held_unless_it_is_safe_and_not_held() {
-        let rule = Unstarted {
-            message: MESSAGE.to_string(),
-            safe_paths: vec!["src/".to_string(), "cases/".to_string()],
-            held_paths: vec!["cases/net_".to_string()],
-        };
-        let touched = [
-            "src/a",
-            "cases/b",
-            "cases/net_c",
-            "runtime/d",
-            "\"src/\\303\"",
-        ];
-        let touched = touched.map(str::to_string);
+    fn a_held_file_holds_its_golden_or_its_whole_folder() {
+        let safe = ["cases/".to_string()];
+        assert_eq!(relatives("cases/a.rur", &safe), ["cases/a.", "cases/a/"]);
         assert_eq!(
-            held_back(&rule, &touched),
-            ["cases/net_c", "runtime/d", "\"src/\\303\""]
+            relatives("cases/b/main.rur", &safe),
+            ["cases/b/", "cases/b."]
         );
+    }
+
+    #[test]
+    fn links_and_names_that_differ_only_by_case_are_not_plain() {
+        let tree = [
+            ("100644", "a.rur"),
+            ("120000", "link.rur"),
+            ("160000", "module"),
+            ("100644", "Two.rur"),
+            ("100644", "two.rur"),
+        ];
+        assert!(is_plain("a.rur", &tree));
+        assert!(is_plain("deleted.rur", &tree));
+        for file in ["link.rur", "module", "Two.rur", "two.rur"] {
+            assert!(!is_plain(file, &tree), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_search_that_fails_is_an_error_and_no_match_is_not() {
+        let mut project = config::load("ruru").unwrap();
+        project.path = config::ninox_root();
+        let search = |pattern: &str| {
+            let content = HeldContent {
+                files: "Cargo.toml".to_string(),
+                pattern: pattern.to_string(),
+            };
+            matching(&project, &content, "HEAD")
+        };
+        assert_eq!(
+            search("^name = \"ninox\""),
+            Ok(vec!["Cargo.toml".to_string()])
+        );
+        assert_eq!(search("^no such line"), Ok(Vec::new()));
+        assert!(search("(").is_err());
     }
 
     #[test]
@@ -206,16 +355,17 @@ mod tests {
             "compiler/src/emit_c/calls.rs",
             "compiler/src/main.rs",
             "compiler/tests/net_reset.rs",
-            "compiler/tests/cases/net_read_line_ends.rur",
-            "compiler/tests/cases/files_entries.rur",
             ".github/workflows/ci.yml",
             "Cargo.lock",
             "x",
             "README.md",
         ] {
-            assert_eq!(held_back(&rule, &[held.to_string()]), [held]);
+            assert!(!is_safe(held, &rule.safe_paths), "{held}");
         }
-        let safe = "compiler/src/check/classes/growth.rs".to_string();
-        assert!(held_back(&rule, &[safe]).is_empty());
+        assert!(is_safe(
+            "compiler/src/check/classes/growth.rs",
+            &rule.safe_paths
+        ));
+        assert!(rule.held_content.is_some());
     }
 }

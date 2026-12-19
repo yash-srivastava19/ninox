@@ -130,7 +130,14 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     let touched: Vec<String> = if conflicts.is_empty() {
         let names = git(
             tree.path(),
-            &["diff", "--cached", "--name-only", "--no-renames", "HEAD"],
+            &[
+                "diff",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "HEAD",
+            ],
         )?;
         names.lines().map(str::to_string).collect()
     } else {

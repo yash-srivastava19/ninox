@@ -56,7 +56,10 @@ safe_paths = [
     "compiler/src/types/",
     "compiler/tests/cases/",
 ]
+held_content = { files = "*.rur", pattern = '^[[:space:]]*import .*(env|files|net|process|time)' }
 held_paths = [
+    "compiler/tests/cases/class_stack_overflow",
+    "compiler/tests/cases/concurrency_",
     "compiler/tests/cases/env_",
     "compiler/tests/cases/files_",
     "compiler/tests/cases/net_",
