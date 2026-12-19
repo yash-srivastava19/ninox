@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Harness metrics for ruru, one JSON line each. Usage: harness.py SINCE [UNTIL] (YYYY-MM-DD, UTC)."""
 import collections, datetime as dt, glob, json, os, re, statistics, subprocess, sys, urllib.request
+from pathlib import Path
 
 HOME = os.path.expanduser("~")
 CACHE = HOME + "/.cache/ninox/ruru"
 WORK = "/.cache/ninox/ruru/work/"
 IDLE = 600
+CODE = re.compile(r"/(compiler|runtime|std|xtask|examples)/")
+SHIP = re.compile(r"ninox ruru (ship|checkpoint)")
+RURU = re.compile(r"/ruru/work/rur-|Projects/ruru(?![\w-])")
 
 
 def parse(s):
@@ -45,9 +49,18 @@ def hours_at(spans):
     return hours
 
 
-def prompt_text(d):
-    c = (d.get("message") or {}).get("content")
-    return c if isinstance(c, str) else " ".join(b.get("text", "") for b in c or [] if isinstance(b, dict))
+def changes_code(d):
+    content = (d.get("message") or {}).get("content")
+    for b in content if isinstance(content, list) else []:
+        if b.get("type") != "tool_use":
+            continue
+        given = b.get("input") or {}
+        path, command = given.get("file_path", ""), given.get("command", "")
+        if b["name"] in ("Edit", "Write") and RURU.search(path) and CODE.search(path):
+            return True
+        if b["name"] == "Bash" and (SHIP.search(command) or "git commit" in command and RURU.search(command + " " + d.get("cwd", ""))):
+            return True
+    return False
 
 
 def transcripts(since, until):
@@ -58,13 +71,12 @@ def transcripts(since, until):
     for f in files:
         if os.path.getmtime(f) < since.timestamp():
             continue
-        sub, title, first, times, mine = "/subagents/" in f, None, None, [], {}
+        sub, title, changed, times, mine = "/subagents/" in f, None, False, [], {}
         for d in records(f):
             title = d.get("customTitle") or d.get("agentName") or title
             if d.get("type") not in ("user", "assistant") or not d.get("timestamp"):
                 continue
-            if first is None and d["type"] == "user":
-                first = prompt_text(d)
+            changed = changed or (sub and d["type"] == "assistant" and changes_code(d))
             t = parse(d["timestamp"])
             if not since <= t < until:
                 continue
@@ -74,7 +86,7 @@ def transcripts(since, until):
             if d["type"] == "assistant" and u and m.get("model") != "<synthetic>":
                 mine[m["id"]] = sum(u.get(k) or 0 for k in ("cache_read_input_tokens", "cache_creation_input_tokens", "input_tokens"))
         is_lead = not sub and title == "ruru-lead"
-        builder = sub and WORK in (first or "")
+        builder = sub and changed
         role = "lead" if is_lead else "builder" if builder else "other"
         for k, v in mine.items():
             calls.setdefault(k, (role, v))
@@ -110,7 +122,7 @@ def merged(since, until):
 
 def autoland(since, until):
     seen, failed = set(), set()
-    for line in open(CACHE + "/autoland.log"):
+    for line in Path(CACHE, "autoland.log").read_text().splitlines():
         m = re.match(r"(\S+ \S+) #(\d+) (MERGED|FAILED)", line)
         if m and since <= dt.datetime.fromisoformat(m[1]).astimezone() < until:
             seen.add(m[2])
@@ -119,8 +131,22 @@ def autoland(since, until):
     return len(seen) - len(failed), len(seen)
 
 
+def dispatched(since, until):
+    """Spans from each dispatch to that ticket's next ship. An unshipped ticket runs to the end of the range."""
+    rows = sorted((r for r in records(CACHE + "/ledger.jsonl") if r["event"] in ("dispatch", "ship")), key=lambda r: r["ts"])
+    started, spans = {}, []
+    for r in rows:
+        t = parse(r["ts"])
+        if r["event"] == "dispatch":
+            started.setdefault(r["ticket"], t)
+        elif r["ticket"] in started:
+            spans.append((started.pop(r["ticket"]), t))
+    spans += [(t, until) for t in started.values()]
+    return [(max(a, since), min(b, until)) for a, b in spans if a < until and b > since]
+
+
 def ready_issues():
-    env = open(HOME + "/.config/ruru/env").read()
+    env = Path(HOME, ".config/ruru/env").read_text()
     key = re.search(r"LINEAR_API_KEY=(\S+)", env)[1].strip("'\"")
     query = '{ issues(first: 250, filter: {team: {key: {eq: "RUR"}}, state: {type: {eq: "unstarted"}}, labels: {name: {eq: "ruru-core"}}}) { nodes { identifier } } }'
     req = urllib.request.Request("https://api.linear.app/graphql", data=json.dumps({"query": query}).encode(),
@@ -143,7 +169,7 @@ def lock_waits(since, until):
     path = CACHE + "/heavy.lock.log"
     if not os.path.exists(path):
         return None
-    rows = [l.split("\t") for l in open(path)]
+    rows = [l.split("\t") for l in Path(path).read_text().splitlines()]
     return [int(r[1]) for r in rows if since.timestamp() <= int(r[0]) < until.timestamp()]
 
 
@@ -167,6 +193,9 @@ def main():
     emit("ruru_prs_merged", prs, "higher")
     emit("prs_per_lead_day", rate(prs, lead_days, 1), "higher", lead_days=lead_days)
     emit("builder_hours_with_2_or_more", rate(sum(h for n, h in hours.items() if n > 1), busy), "higher", builder_hours=round(busy, 1))
+    open_hours = hours_at(dispatched(since, until))
+    open_total = sum(open_hours.values())
+    emit("dispatched_hours_with_2_or_more", rate(sum(h for n, h in open_hours.items() if n > 1), open_total), "higher", open_hours=round(open_total, 1))
     emit("landed_without_failure", rate(ok, tried), "higher", n=f"{ok}/{tried}")
     emit("lead_input_mtok_per_pr", rate(sum(ctx) / 1e6, prs, 1), "lower")
     emit("builder_input_mtok_per_pr", rate(built / 1e6, prs, 1), "lower", codex_mtok=round(codex / 1e6, 1))
