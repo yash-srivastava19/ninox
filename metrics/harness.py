@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Harness metrics for ruru, one JSON line each. Usage: harness.py SINCE [UNTIL] (YYYY-MM-DD, UTC)."""
 import collections, datetime as dt, glob, json, os, re, statistics, subprocess, sys, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOME = os.path.expanduser("~")
@@ -136,16 +137,32 @@ def autoland(since, until):
     return len(seen) - len(failed), len(seen), kinds
 
 
-def changed_after_ship(since, until):
-    """Returns landed PRs that needed a second ship or lead commits, and all landed PRs that have a ship row."""
-    ships, landed = collections.Counter(), {}
+def pull_commits(pr):
+    """Returns (sha, number of parents, subject) for each commit on a pull request, oldest first."""
+    out = subprocess.run(["gh", "api", f"repos/yash-srivastava19/ruru/pulls/{pr}/commits?per_page=100"], capture_output=True, text=True, check=True).stdout
+    return [(c["sha"], len(c["parents"]), c["commit"]["message"].split("\n")[0]) for c in json.loads(out)]
+
+
+def changed_code_after(head, commits):
+    """Whether a fix, feat or perf commit follows the shipped head. Merges from main don't count."""
+    shas = [sha for sha, _, _ in commits]
+    later = commits[shas.index(head) + 1:]
+    return any(parents == 1 and re.match(r"(fix|feat|perf)\b", subject) for _, parents, subject in later)
+
+
+def changed_after_ship(since, until, fetch=pull_commits):
+    """Returns landed PRs whose code changed after the first ship, and all landed PRs that have a ship row."""
+    shipped, landed = {}, {}
     for r in records(CACHE + "/ledger.jsonl"):
         if r["event"] == "ship" and r["pr"]:
-            ships[r["pr"]] += 1
+            shipped.setdefault(r["pr"], r["head"])
         if r["event"] == "land" and since <= parse(r["ts"]) < until:
-            landed[r["pr"]] = r.get("lead_changed_commits") or 0
-    known = [pr for pr in landed if ships[pr]]
-    return sum(ships[pr] > 1 or landed[pr] > 0 for pr in known), len(known)
+            landed[r["pr"]] = r["head"]
+    known = [pr for pr in landed if shipped.get(pr)]
+    moved = [pr for pr in known if shipped[pr] != landed[pr]]
+    with ThreadPoolExecutor(8) as pool:
+        commits = pool.map(fetch, moved)
+    return sum(changed_code_after(shipped[pr], c) for pr, c in zip(moved, commits)), len(known)
 
 
 def ready_issues():
@@ -198,7 +215,7 @@ def main():
     emit("prs_per_lead_day", rate(prs, lead_days, 1), "higher", lead_days=lead_days)
     emit("builder_hours_with_2_or_more", rate(sum(h for n, h in hours.items() if n > 1), busy), "higher", builder_hours=round(busy, 1))
     emit("landed_without_failure", rate(ok, tried), "higher", n=f"{ok}/{tried}", failed_attempts=dict(kinds))
-    emit("prs_changed_after_first_ship", rate(again, landed), "lower", n=f"{again}/{landed}")
+    emit("prs_code_changed_after_first_ship", rate(again, landed), "lower", n=f"{again}/{landed}")
     emit("lead_input_mtok_per_pr", rate(sum(ctx) / 1e6, prs, 1), "lower")
     emit("builder_input_mtok_per_pr", rate(built / 1e6, prs, 1), "lower", codex_mtok=round(codex / 1e6, 1))
     emit("lead_median_context_k", round(statistics.median(ctx) / 1000) if ctx else None, "lower", calls=len(ctx))

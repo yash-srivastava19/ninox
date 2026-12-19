@@ -87,11 +87,12 @@ class Files(unittest.TestCase):
                                     f"{noon} #4 FAILED: merge CONFLICT a.rs | check skipped", f"{noon} #5 FAILED: ", f"{noon} #6 FAILED: merge clean | check pass | ci pending"])
         self.assertEqual((1, 5, {"gate": 1, "conflict": 1, "setup": 2}), h.autoland(SINCE, UNTIL))
 
-    def test_lead_commits_and_second_ships_count_as_rework(self):
-        ship = lambda pr: {"event": "ship", "pr": pr, "ticket": "A", "ts": at(0)}
-        land = lambda pr, commits: {"event": "land", "pr": pr, "ticket": "A", "ts": at(9), "lead_changed_commits": commits}
-        self.write("ledger.jsonl", [ship(1), ship(2), ship(2), ship(3), land(1, 0), land(2, 0), land(3, 4), land(4, None)])
-        self.assertEqual((2, 3), h.changed_after_ship(SINCE, UNTIL))
+    def test_only_code_commits_after_the_first_ship_count_as_changes(self):
+        row = lambda event, pr, head: {"event": event, "pr": pr, "ticket": "A", "ts": at(0), "head": head}
+        self.write("ledger.jsonl", [row("ship", n, "a") for n in (1, 2, 3, 4)] + [row("land", 1, "a")] + [row("land", n, "b") for n in (2, 3, 4, 5)])
+        commits = {2: ("b", 2, "fix: a merge that names a fix"), 3: ("b", 1, "test: a golden"), 4: ("b", 1, "fix(check): a bug")}
+        fetch = lambda pr: [("a", 1, "feat: first"), commits[pr]]
+        self.assertEqual((1, 4), h.changed_after_ship(SINCE, UNTIL, fetch))
 
 
 if __name__ == "__main__":

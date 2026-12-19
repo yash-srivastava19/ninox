@@ -73,5 +73,7 @@ The first version matched the prompt text. An audit found that it counted 41 age
 | Advisor model, 2026-12-19 | Prediction 1 is not an outcome | Relabelled |
 | `ruru-research`, [2026-12-19](https://github.com/yash-srivastava19/ninox/pull/43#issuecomment-7861110338) | The dispatch measure rested on one stale ticket | Confirmed and removed |
 | `ruru-research` | Landing failures aren't a measure of bad work | Confirmed. Split by cause, with the limit written down |
+| `ruru-research`, [round 2](https://github.com/yash-srivastava19/ninox/pull/43#issuecomment-7861158085) | The rework count included merges from main, which would count against two builders | Confirmed. Only fix, feat and perf commits count now, and the result matches the reviewer's reading of 14 PRs. The November figure fell from 17 of 54 to 9 of 54 |
+| `ruru-research`, round 2 | Both halves of a pair need the same power source | Accepted, see 003 |
 | `ruru-research` | Randomize pairs of issues, and time both to landing | Accepted as the next design. This pilot supplies the spread |
 | Yash | Requested | |

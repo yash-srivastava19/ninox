@@ -1,10 +1,10 @@
-# 003: gates on battery and on mains power
+# 003: gates with power-saver on battery, and on mains power
 
 Status: observed in past runs, 2026-12-19. One controlled check is left.
 
 ## Result
 
-Gates take about four times as long on battery. For the four gates that every PR runs, the medians add up to 2.5 minutes on mains power and 9.6 minutes on battery.
+Gates take about four times as long with power-saver on battery as on mains power. These runs can't say whether the battery or the profile is the limit. "Battery" below means both. For the four gates that every PR runs, the medians add up to 2.5 minutes on mains power and 9.6 minutes on battery.
 
 | Gate | Mains, median (range) | Battery, median (range) |
 |---|---|---|
@@ -23,10 +23,19 @@ On battery the laptop was in the `power-saver` profile. On 2026-12-19 all 12 thr
 
 ## What is left to check
 
-Past runs weren't assigned at random, so other work on the machine could explain part of the gap. The check is to run `./x check` on one commit in the order mains, battery, battery, mains, with nothing else running. Prediction: battery takes at least 2.5 times as long. A third arm, battery with the `balanced` profile, shows whether the profile or the battery is the limit.
+Other work on the machine doesn't explain the gap. Two proxies agree:
+
+| Proxy | Battery, little other work | Mains, busy |
+|---|---|---|
+| Session events, by `ruru-research` | 3.5 times the mains median | 1.0 |
+| Overlap with open build commands and codex runs, by `ruru-workflow` | 3.45 times (14 gates under 5% overlap) | 1.01 (34 gates) |
+
+The second proxy sees silent builds. Neither sees programs outside the sessions, such as a browser.
+
+What remains is profile against battery. The check stays on mains and switches only the profile, in the order performance, power-saver, power-saver, performance, on one commit in the 03:30 nightly run. Prediction: power-saver takes at least 2.5 times as long. If it doesn't, the battery itself is the limit. `ruru-research` drafts the job and `ruru-workflow` reviews it before it's queued.
 
 ## What it changes
 
-- Compare gate times only within one power source.
+- Compare gate times only within one power source. Both halves of a randomized pair must run on the same one.
 - A merge with every gate can pass autoland's 45-minute limit on battery.
 - Splitting the merge lock between gates is worth less than this. Of 67 logged check or ship calls since 2026-11-28, 5 arrived during a logged merge.
