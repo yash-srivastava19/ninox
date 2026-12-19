@@ -57,7 +57,9 @@ fn failed(rollup: &Value) -> Vec<(usize, String)> {
     pr::checks(rollup)
         .into_iter()
         .enumerate()
-        .filter(|(_, (_, state))| *state == CheckState::Failed)
+        .filter(|(index, (_, state))| {
+            *state == CheckState::Failed && rollup[*index]["state"].is_null()
+        })
         .map(|(index, (name, _))| (index, name))
         .collect()
 }
@@ -126,7 +128,10 @@ fn held_back(
             }
         }
     }
-    let listed = git(root, &["ls-tree", "-r", &assessment.head])?;
+    let mut listed = String::new();
+    for commit in [&assessment.base, &assessment.head] {
+        listed.push_str(&git(root, &["ls-tree", "-r", commit])?);
+    }
     let tree: Vec<(&str, &str)> = listed
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -179,19 +184,28 @@ fn is_safe(file: &str, safe: &[String]) -> bool {
 }
 
 fn relatives(file: &str, safe: &[String]) -> Vec<String> {
-    let folder = file.rfind('/').map_or("", |at| &file[..=at]);
-    if folder.is_empty() || safe.iter().any(|path| path == folder) {
-        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-        return vec![format!("{stem}."), format!("{stem}/")];
-    }
-    let name = folder.trim_end_matches('/');
-    vec![format!("{name}/"), format!("{name}.")]
+    let inside = safe
+        .iter()
+        .filter(|path| path.ends_with('/'))
+        .find_map(|path| file.strip_prefix(path.as_str()))
+        .unwrap_or(file);
+    let first = inside.split('/').next().unwrap_or_default();
+    let stem = match first.rsplit_once('.') {
+        Some((stem, _)) if first == inside => stem,
+        _ => first,
+    };
+    let name = format!("{}{stem}", &file[..file.len() - inside.len()]);
+    vec![format!("{name}."), format!("{name}/")]
 }
 
 fn is_plain(file: &str, tree: &[(&str, &str)]) -> bool {
-    tree.iter()
-        .filter(|(_, other)| other.eq_ignore_ascii_case(file))
-        .all(|(mode, other)| *other == file && ["100644", "100755"].contains(mode))
+    tree.iter().all(|(mode, other)| {
+        if *other == file {
+            return ["100644", "100755"].contains(mode);
+        }
+        let differing = file.split('/').zip(other.split('/')).find(|(a, b)| a != b);
+        !differing.is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    })
 }
 
 #[cfg(test)]
@@ -261,6 +275,9 @@ mod tests {
             {"name": "e", "status": "QUEUED", "conclusion": ""}
         ]);
         assert_eq!(failed(&rollup), [(1, "b".to_string())]);
+        let status =
+            json!([{"context": "b", "state": "FAILURE"}, {"context": "b", "state": "ERROR"}]);
+        assert!(failed(&status).is_empty());
     }
 
     #[test]
@@ -303,10 +320,10 @@ mod tests {
     fn a_held_file_holds_its_golden_or_its_whole_folder() {
         let safe = ["cases/".to_string()];
         assert_eq!(relatives("cases/a.rur", &safe), ["cases/a.", "cases/a/"]);
-        assert_eq!(
-            relatives("cases/b/main.rur", &safe),
-            ["cases/b/", "cases/b."]
-        );
+        for file in ["cases/b/main.rur", "cases/b/src/deep/main.rur"] {
+            assert_eq!(relatives(file, &safe), ["cases/b.", "cases/b/"]);
+        }
+        assert_eq!(relatives("a.b/c.rur", &safe), ["a.b.", "a.b/"]);
     }
 
     #[test]
@@ -317,10 +334,24 @@ mod tests {
             ("160000", "module"),
             ("100644", "Two.rur"),
             ("100644", "two.rur"),
+            ("100644", "cases/Dir/a.rur"),
+            ("100644", "cases/dir/b.rur"),
+            ("100644", "cases/Both"),
+            ("100644", "cases/both/c.rur"),
         ];
         assert!(is_plain("a.rur", &tree));
         assert!(is_plain("deleted.rur", &tree));
-        for file in ["link.rur", "module", "Two.rur", "two.rur"] {
+        for file in [
+            "link.rur",
+            "module",
+            "Two.rur",
+            "two.rur",
+            "cases/Dir/a.rur",
+            "cases/dir/new.rur",
+            "cases/Both",
+            "cases/both/c.rur",
+            "A.rur",
+        ] {
             assert!(!is_plain(file, &tree), "{file}");
         }
     }
