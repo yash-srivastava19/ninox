@@ -110,6 +110,32 @@ pub fn rerun(project: &Project, run_id: &str) -> Result<(), String> {
     }
 }
 
+pub fn job(project: &Project, id: &str) -> Result<Value, String> {
+    api(project, &format!("actions/jobs/{id}"))
+}
+
+pub fn annotations(project: &Project, id: &str) -> Result<Value, String> {
+    api(
+        project,
+        &format!("check-runs/{id}/annotations?per_page=100"),
+    )
+}
+
+fn api(project: &Project, path: &str) -> Result<Value, String> {
+    let endpoint = format!("repos/{}/{path}", project.github);
+    let read = run::capture("gh", &["api", &endpoint], &project.path)?;
+    if !read.ok {
+        return Err(format!(
+            "gh could not read {path}: {}",
+            run::salient(&read.output)
+                .lines()
+                .next()
+                .unwrap_or("no reason given")
+        ));
+    }
+    serde_json::from_str(&read.output).map_err(|error| format!("unreadable gh output: {error}"))
+}
+
 pub fn commits_after(project: &Project, base: &str, head: &str) -> Result<u32, String> {
     let endpoint = format!("repos/{}/compare/{base}...{head}", project.github);
     let compared = run::capture(

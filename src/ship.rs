@@ -339,7 +339,7 @@ fn refuse_bad_commit_subjects(scopes: &[String], subjects: &str) -> Result<(), S
     }
 }
 
-fn validate_subject(scopes: &[String], subject: &str) -> Result<(), String> {
+pub fn validate_subject(scopes: &[String], subject: &str) -> Result<(), String> {
     let invalid = || {
         format!(
             "`{subject}` is not type(scope): message, with type in {TYPES:?} and scope in {scopes:?}"

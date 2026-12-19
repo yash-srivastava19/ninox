@@ -131,6 +131,16 @@ pub struct Review {
     pub required_checks: Vec<String>,
     pub gates: Vec<ReviewGate>,
     pub watch: Vec<Watch>,
+    pub unstarted: Option<Unstarted>,
+}
+
+/// When `land --without-ci` may excuse a check that the forge refused to start.
+#[derive(Debug, Deserialize)]
+pub struct Unstarted {
+    pub message: String,
+    pub safe_paths: Vec<String>,
+    #[serde(default)]
+    pub held_paths: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

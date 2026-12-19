@@ -34,6 +34,7 @@ pub struct Assessment {
     pub gates: std::collections::BTreeMap<String, String>,
     pub risk_class: Option<String>,
     pub ticket: Option<String>,
+    pub touched: Vec<String>,
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
@@ -126,8 +127,11 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
 
     let tree = Worktree::add(project, number, &base)?;
     let conflicts = merge(tree.path(), &head)?;
-    let touched = if conflicts.is_empty() {
-        let names = git(tree.path(), &["diff", "--cached", "--name-only", "HEAD"])?;
+    let touched: Vec<String> = if conflicts.is_empty() {
+        let names = git(
+            tree.path(),
+            &["diff", "--cached", "--name-only", "--no-renames", "HEAD"],
+        )?;
         names.lines().map(str::to_string).collect()
     } else {
         Vec::new()
@@ -177,6 +181,7 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         risk_class,
         ticket: issue::in_title(&project.tracker.key_prefix, title),
         report: report.join("\n"),
+        touched,
     })
 }
 

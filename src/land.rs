@@ -10,6 +10,7 @@ use crate::pr;
 use crate::prune;
 use crate::review::{self, Held};
 use crate::run;
+use crate::unstarted;
 
 const KEEP_OPEN: &str = "--keep-open";
 
@@ -17,6 +18,7 @@ struct Flags {
     number: u32,
     allowed: Vec<String>,
     keep_open: bool,
+    without_ci: bool,
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
@@ -30,6 +32,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         number,
         allowed,
         keep_open,
+        without_ci,
     } = parse_args(project, &known, args)?;
 
     let assessment = review::assess(project, number).map_err(refused)?;
@@ -39,6 +42,11 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     if pr::ci_state(rollup) == "pending" {
         rerun_stuck(project, rollup).map_err(refused)?;
     }
+    let excused = if without_ci && assessment.failures.is_empty() {
+        unstarted::excused(project, &assessment, rollup).map_err(refused)?
+    } else {
+        Vec::new()
+    };
     let current_base = review::fetch_base(project).map_err(refused)?;
     let refusal = landing::refusal(&Landing {
         view: &current,
@@ -47,6 +55,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         reviewed_head: &assessment.head,
         tested_base: &assessment.base,
         current_base: &current_base,
+        excused: &excused,
     });
     stop_reason(
         &assessment.failures,
@@ -57,6 +66,9 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
     forge::squash_merge(project, number, &assessment.title, &assessment.head).map_err(refused)?;
     println!("merged #{number}");
+    if !excused.is_empty() {
+        println!("landed without CI, {} checks never started", excused.len());
+    }
     let mut row = review::row(project, number, &assessment);
     row.event = "land".to_string();
     row.lead_changed_commits = ledger::shipped_head(project, number).and_then(|shipped| {
@@ -129,7 +141,7 @@ fn parse_args(project: &Project, known: &[&str], args: &[String]) -> Result<Flag
             project.name,
             known
                 .iter()
-                .chain(&[KEEP_OPEN])
+                .chain(&[KEEP_OPEN, unstarted::FLAG])
                 .map(|flag| format!("[{flag}]"))
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -137,7 +149,9 @@ fn parse_args(project: &Project, known: &[&str], args: &[String]) -> Result<Flag
     };
     let numbers: Vec<&String> = args
         .iter()
-        .filter(|arg| arg.as_str() != KEEP_OPEN && !known.contains(&arg.as_str()))
+        .filter(|arg| {
+            ![KEEP_OPEN, unstarted::FLAG].contains(&arg.as_str()) && !known.contains(&arg.as_str())
+        })
         .collect();
     let [number] = numbers.as_slice() else {
         return Err(usage());
@@ -150,6 +164,7 @@ fn parse_args(project: &Project, known: &[&str], args: &[String]) -> Result<Flag
             .map(|flag| flag.to_string())
             .collect(),
         keep_open: args.iter().any(|arg| arg == KEEP_OPEN),
+        without_ci: args.iter().any(|arg| arg == unstarted::FLAG),
     })
 }
 

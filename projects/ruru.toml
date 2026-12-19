@@ -36,6 +36,35 @@ pr_body = """Linear issue: {issue}
 [review]
 required_checks = ["commits", "rules", "compiler", "macos", "first-contact"]
 
+# `land --without-ci` excuses a check only if it never started for exactly this reason,
+# and only when every changed file behaves the same on Linux and macOS.
+[review.unstarted]
+message = "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+safe_paths = [
+    "compiler/src/ast.rs",
+    "compiler/src/check.rs",
+    "compiler/src/check/",
+    "compiler/src/checked.rs",
+    "compiler/src/checked/",
+    "compiler/src/diagnostic.rs",
+    "compiler/src/lexer.rs",
+    "compiler/src/lexer/",
+    "compiler/src/parser.rs",
+    "compiler/src/parser/",
+    "compiler/src/traits.rs",
+    "compiler/src/types.rs",
+    "compiler/src/types/",
+    "compiler/tests/cases/",
+]
+held_paths = [
+    "compiler/tests/cases/env_",
+    "compiler/tests/cases/files_",
+    "compiler/tests/cases/net_",
+    "compiler/tests/cases/process_",
+    "compiler/tests/cases/stopped_",
+    "compiler/tests/cases/time_",
+]
+
 [[review.gates]]
 name = "check"
 command = ["./x", "check"]
