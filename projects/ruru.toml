@@ -55,6 +55,7 @@ safe_paths = [
     "compiler/src/types.rs",
     "compiler/src/types/",
     "compiler/tests/cases/",
+    "compiler/tests/emit_snapshots.txt",
 ]
 held_content = { files = "*.rur", pattern = '(^|[[:space:]])(import|from)[[:space:]].*(env|files|net|process|time)' }
 held_paths = [
