@@ -86,13 +86,13 @@ paths = [
 
 [[review.gates]]
 name = "verify"
-command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/verify.sh"]
+command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/latest.sh verify.sh"]
 env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
 paths = ["compiler/src/check/", "compiler/src/emit_c", "runtime/"]
 
 [[review.gates]]
 name = "prove-fails"
-command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/prove-fails.sh"]
+command = ["sh", "-c", "RURU=\"$PWD\" exec {verify}/latest.sh prove-fails.sh"]
 env = { CARGO_TARGET_DIR = "{cache}/cargo-target", RURU_BASE = "{base}" }
 paths = ["compiler/src/check/concurrency.rs", "runtime/"]
 
