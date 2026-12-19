@@ -56,23 +56,80 @@ fn summarize(repo: &str, listed: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    Passed,
+    Skipped,
+    Neutral,
+    Pending,
+    Cancelled,
+    TimedOut,
+    Failed,
+}
+
+impl CheckState {
+    pub fn label(self) -> &'static str {
+        match self {
+            CheckState::Passed => "passed",
+            CheckState::Skipped => "skipped",
+            CheckState::Neutral => "neutral",
+            CheckState::Pending => "pending",
+            CheckState::Cancelled => "cancelled",
+            CheckState::TimedOut => "timed out",
+            CheckState::Failed => "failed",
+        }
+    }
+}
+
+fn state_of(check: &Value) -> CheckState {
+    if let Some(state) = check["state"].as_str() {
+        return match state {
+            "SUCCESS" => CheckState::Passed,
+            "PENDING" | "EXPECTED" => CheckState::Pending,
+            _ => CheckState::Failed,
+        };
+    }
+    if check["status"]
+        .as_str()
+        .is_some_and(|status| status != "COMPLETED")
+    {
+        return CheckState::Pending;
+    }
+    match check["conclusion"].as_str() {
+        Some("SUCCESS") => CheckState::Passed,
+        Some("SKIPPED") => CheckState::Skipped,
+        Some("NEUTRAL") => CheckState::Neutral,
+        Some("CANCELLED") => CheckState::Cancelled,
+        Some("TIMED_OUT") => CheckState::TimedOut,
+        _ => CheckState::Failed,
+    }
+}
+
+pub fn checks(rollup: &Value) -> Vec<(String, CheckState)> {
+    rollup
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|check| {
+            let name = check["name"]
+                .as_str()
+                .or_else(|| check["context"].as_str())
+                .unwrap_or_default();
+            (name.to_string(), state_of(check))
+        })
+        .collect()
+}
+
 pub fn ci_state(rollup: &Value) -> &'static str {
-    let checks = rollup.as_array().map_or(&[][..], Vec::as_slice);
-    let failed = |check: &Value| {
-        matches!(
-            check["conclusion"].as_str(),
-            Some("FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED")
-        ) || check["state"].as_str() == Some("FAILURE")
-    };
-    let pending = |check: &Value| {
-        check["status"]
-            .as_str()
-            .is_some_and(|status| status != "COMPLETED")
-            || check["state"].as_str() == Some("PENDING")
-    };
-    if checks.iter().any(failed) {
+    let checks = checks(rollup);
+    let any = |wanted: &[CheckState]| checks.iter().any(|(_, state)| wanted.contains(state));
+    if any(&[
+        CheckState::Failed,
+        CheckState::Cancelled,
+        CheckState::TimedOut,
+    ]) {
         "fail"
-    } else if checks.iter().any(pending) {
+    } else if any(&[CheckState::Pending]) {
         "pending"
     } else if checks.is_empty() {
         "none"

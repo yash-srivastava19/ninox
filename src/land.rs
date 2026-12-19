@@ -4,7 +4,9 @@ use crate::config::Project;
 use crate::forge;
 use crate::git::git;
 use crate::issue;
+use crate::landing::{self, Landing, Refusal};
 use crate::ledger;
+use crate::pr;
 use crate::prune;
 use crate::review::{self, Held};
 use crate::run;
@@ -30,19 +32,30 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         keep_open,
     } = parse_args(project, &known, args)?;
 
-    let assessment = review::assess(project, number)?;
+    let assessment = review::assess(project, number).map_err(refused)?;
     println!("{}", assessment.report);
-    if assessment.ci == "pending" {
-        rerun_stuck(project, number)?;
+    let current = forge::view_pr(project, number).map_err(refused)?;
+    let rollup = &current["statusCheckRollup"];
+    if pr::ci_state(rollup) == "pending" {
+        rerun_stuck(project, rollup).map_err(refused)?;
     }
+    let current_base = review::fetch_base(project).map_err(refused)?;
+    let refusal = landing::refusal(&Landing {
+        view: &current,
+        required: &project.review.required_checks,
+        base: &project.base,
+        reviewed_head: &assessment.head,
+        tested_base: &assessment.base,
+        current_base: &current_base,
+    });
     stop_reason(
         &assessment.failures,
-        assessment.ci,
+        refusal.as_ref(),
         &assessment.held,
         &allowed,
     )?;
 
-    forge::squash_merge(project, number, &assessment.title)?;
+    forge::squash_merge(project, number, &assessment.title, &assessment.head).map_err(refused)?;
     println!("merged #{number}");
     let mut row = review::row(project, number, &assessment);
     row.event = "land".to_string();
@@ -90,12 +103,19 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn rerun_stuck(project: &Project, number: u32) -> Result<(), String> {
-    let view = forge::view_pr(project, number)?;
+fn refused(error: String) -> String {
+    if error.starts_with("refused") {
+        error
+    } else {
+        format!("refused, could not land: {error}")
+    }
+}
+
+fn rerun_stuck(project: &Project, rollup: &serde_json::Value) -> Result<(), String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    for id in forge::stuck_run_ids(&view["statusCheckRollup"], now, forge::STUCK_AFTER_SECS) {
+    for id in forge::stuck_run_ids(rollup, now, forge::STUCK_AFTER_SECS) {
         forge::rerun(project, &id)?;
         println!("ci run {id} was pending for over 15 minutes, reran it once");
     }
@@ -133,12 +153,17 @@ fn parse_args(project: &Project, known: &[&str], args: &[String]) -> Result<Flag
     })
 }
 
-fn stop_reason(failures: &str, ci: &str, held: &[Held], allowed: &[String]) -> Result<(), String> {
+fn stop_reason(
+    failures: &str,
+    refusal: Option<&Refusal>,
+    held: &[Held],
+    allowed: &[String],
+) -> Result<(), String> {
     if !failures.is_empty() {
         return Err(failures.to_string());
     }
-    if !matches!(ci, "pass" | "none") {
-        return Err(format!("ci is {ci}, not landing"));
+    if let Some(refusal) = refusal {
+        return Err(refusal.to_string());
     }
     if let Some(held) = held.iter().find(|held| !allowed.contains(&held.flag)) {
         return Err(format!(
@@ -192,7 +217,7 @@ fn worktree_for_branch(porcelain: &str, branch: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::Path;
 
-    use super::{stop_reason, worktree_for_branch};
+    use super::{Refusal, refused, stop_reason, worktree_for_branch};
     use crate::review::Held;
 
     fn held(flag: &str) -> Vec<Held> {
@@ -205,30 +230,38 @@ mod tests {
 
     #[test]
     fn a_failed_gate_stops_with_its_details() {
-        let stop = stop_reason("FAIL lint\nboom", "pass", &[], &[]);
+        let stop = stop_reason("FAIL lint\nboom", None, &[], &[]);
         assert_eq!(stop, Err("FAIL lint\nboom".to_string()));
     }
 
     #[test]
     fn a_held_change_stops_unless_its_own_flag_is_given() {
-        let stop = stop_reason("", "pass", &held("--goldens-ok"), &[]).unwrap_err();
+        let stop = stop_reason("", None, &held("--goldens-ok"), &[]).unwrap_err();
         assert!(stop.contains("--goldens-ok") && stop.contains("a.expected"));
         let other = ["--run-changes-ok".to_string()];
-        assert!(stop_reason("", "pass", &held("--goldens-ok"), &other).is_err());
+        assert!(stop_reason("", None, &held("--goldens-ok"), &other).is_err());
         let own = ["--goldens-ok".to_string()];
-        assert_eq!(stop_reason("", "pass", &held("--goldens-ok"), &own), Ok(()));
+        assert_eq!(stop_reason("", None, &held("--goldens-ok"), &own), Ok(()));
     }
 
     #[test]
-    fn a_clean_pr_lands_and_ci_none_does_not_block() {
-        assert_eq!(stop_reason("", "pass", &[], &[]), Ok(()));
-        assert_eq!(stop_reason("", "none", &[], &[]), Ok(()));
+    fn a_clean_pr_lands() {
+        assert_eq!(stop_reason("", None, &[], &[]), Ok(()));
     }
 
     #[test]
-    fn a_failing_or_pending_ci_stops() {
-        assert!(stop_reason("", "fail", &[], &[]).is_err());
-        assert!(stop_reason("", "pending", &[], &[]).is_err());
+    fn any_other_failure_while_landing_still_says_refused() {
+        let error = refused("gh could not merge PR 7\nHead branch was modified".to_string());
+        assert!(error.lines().next().unwrap().contains("refused"));
+        let own = "refused, changed head: x".to_string();
+        assert_eq!(refused(own.clone()), own);
+    }
+
+    #[test]
+    fn a_refusal_stops_with_its_first_line_naming_the_case() {
+        let refusal = Refusal::MissingCheck("macos".to_string());
+        let stop = stop_reason("", Some(&refusal), &[], &[]).unwrap_err();
+        assert_eq!(stop, "refused, missing check: macos");
     }
 
     #[test]

@@ -38,7 +38,7 @@ pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
             "-R",
             &project.github,
             "--json",
-            "number,title,state,headRefName,headRefOid,body,additions,deletions,files,statusCheckRollup",
+            "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,additions,deletions,files,statusCheckRollup",
         ],
         &project.path,
     )?;
@@ -130,7 +130,12 @@ pub fn commits_after(project: &Project, base: &str, head: &str) -> Result<u32, S
         .map_err(|_| format!("unreadable commit count `{}`", compared.output.trim()))
 }
 
-pub fn squash_merge(project: &Project, number: u32, subject: &str) -> Result<(), String> {
+pub fn squash_merge(
+    project: &Project,
+    number: u32,
+    subject: &str,
+    head: &str,
+) -> Result<(), String> {
     let merged = run::capture(
         "gh",
         &[
@@ -142,6 +147,8 @@ pub fn squash_merge(project: &Project, number: u32, subject: &str) -> Result<(),
             "--squash",
             "--subject",
             subject,
+            "--match-head-commit",
+            head,
         ],
         &project.path,
     )?;

@@ -34,6 +34,7 @@ pr_body = """Linear issue: {issue}
 """
 
 [review]
+required_checks = ["commits", "rules", "compiler", "macos", "first-contact"]
 
 [[review.gates]]
 name = "check"

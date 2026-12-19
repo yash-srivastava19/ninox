@@ -127,6 +127,8 @@ impl Runner {
 
 #[derive(Debug, Deserialize)]
 pub struct Review {
+    #[serde(default)]
+    pub required_checks: Vec<String>,
     pub gates: Vec<ReviewGate>,
     pub watch: Vec<Watch>,
 }
@@ -160,6 +162,7 @@ mod tests {
         assert_eq!(project.ship.line_limit, 600);
         assert_eq!(project.tracker.key_prefix, "RUR");
         assert_eq!(project.gates["check"], ["./x", "check"]);
+        assert_eq!(project.review.required_checks.len(), 5);
     }
 
     #[test]
