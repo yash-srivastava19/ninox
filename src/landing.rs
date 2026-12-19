@@ -76,6 +76,7 @@ pub struct Landing<'a> {
     pub reviewed_head: &'a str,
     pub tested_base: &'a str,
     pub current_base: &'a str,
+    pub excused: &'a [usize],
 }
 
 pub fn missing_required(rollup: &Value, required: &[String]) -> Vec<String> {
@@ -131,6 +132,9 @@ pub fn refusal(landing: &Landing) -> Option<Refusal> {
     }
     pr::checks(rollup)
         .into_iter()
+        .enumerate()
+        .filter(|(index, _)| !landing.excused.contains(index))
+        .map(|(_, check)| check)
         .find(|(name, state)| match state {
             CheckState::Passed => false,
             CheckState::Skipped | CheckState::Neutral => landing.required.contains(name),
@@ -179,6 +183,7 @@ mod tests {
             reviewed_head: "aaa",
             tested_base: "bbb",
             current_base: "bbb",
+            excused: &[],
         })
     }
 
@@ -307,6 +312,33 @@ mod tests {
     }
 
     #[test]
+    fn an_excused_check_hides_no_other_check() {
+        let mut checks = vec![
+            run("build", "FAILURE", "2026-01-01T00:00:00Z"),
+            run("test", "FAILURE", "2026-01-01T00:00:00Z"),
+        ];
+        let excusing = |checks: &[Value], excused: &[usize]| {
+            refusal(&Landing {
+                view: &view(checks.to_vec()),
+                required: &required(),
+                base: "origin/main",
+                reviewed_head: "aaa",
+                tested_base: "bbb",
+                current_base: "bbb",
+                excused,
+            })
+        };
+        assert_eq!(excusing(&checks, &[0, 1]), None);
+        assert!(excusing(&checks, &[0]).is_some());
+        assert_eq!(
+            excusing(&checks[..1], &[0]),
+            Some(Refusal::MissingCheck("test".to_string()))
+        );
+        checks.push(run("test", "FAILURE", "2026-01-01T00:00:01Z"));
+        assert!(excusing(&checks, &[0, 1]).is_some());
+    }
+
+    #[test]
     fn a_changed_head_is_refused_with_both_commits() {
         let mut changed = view(green());
         changed["headRefOid"] = json!("ccc");
@@ -326,6 +358,7 @@ mod tests {
             reviewed_head: "aaa",
             tested_base: "bbb",
             current_base: "ddd",
+            excused: &[],
         })
         .unwrap();
         assert_eq!(
@@ -393,6 +426,7 @@ mod tests {
             reviewed_head: "aaa",
             tested_base: "",
             current_base: "",
+            excused: &[],
         });
         assert!(matches!(refused, Some(Refusal::MovedBase { .. })));
     }

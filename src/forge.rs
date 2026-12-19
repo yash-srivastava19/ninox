@@ -110,6 +110,45 @@ pub fn rerun(project: &Project, run_id: &str) -> Result<(), String> {
     }
 }
 
+pub fn check_runs(project: &Project, commit: &str) -> Result<Vec<Value>, String> {
+    let listed = api(
+        project,
+        &format!("commits/{commit}/check-runs?filter=all&per_page=100"),
+    )?;
+    let runs = listed["check_runs"].as_array().cloned().unwrap_or_default();
+    if listed["total_count"].as_u64() == Some(runs.len() as u64) {
+        Ok(runs)
+    } else {
+        Err(format!("gh listed only some checks of {commit}"))
+    }
+}
+
+pub fn job(project: &Project, id: &str) -> Result<Value, String> {
+    api(project, &format!("actions/jobs/{id}"))
+}
+
+pub fn annotations(project: &Project, id: &str) -> Result<Value, String> {
+    api(
+        project,
+        &format!("check-runs/{id}/annotations?per_page=100"),
+    )
+}
+
+fn api(project: &Project, path: &str) -> Result<Value, String> {
+    let endpoint = format!("repos/{}/{path}", project.github);
+    let read = run::capture("gh", &["api", &endpoint], &project.path)?;
+    if !read.ok {
+        return Err(format!(
+            "gh could not read {path}: {}",
+            run::salient(&read.output)
+                .lines()
+                .next()
+                .unwrap_or("no reason given")
+        ));
+    }
+    serde_json::from_str(&read.output).map_err(|error| format!("unreadable gh output: {error}"))
+}
+
 pub fn commits_after(project: &Project, base: &str, head: &str) -> Result<u32, String> {
     let endpoint = format!("repos/{}/compare/{base}...{head}", project.github);
     let compared = run::capture(

@@ -131,6 +131,24 @@ pub struct Review {
     pub required_checks: Vec<String>,
     pub gates: Vec<ReviewGate>,
     pub watch: Vec<Watch>,
+    pub unstarted: Option<Unstarted>,
+}
+
+/// When `land --without-ci` may excuse a check that the forge refused to start.
+#[derive(Debug, Deserialize)]
+pub struct Unstarted {
+    pub message: String,
+    pub safe_paths: Vec<String>,
+    #[serde(default)]
+    pub held_paths: Vec<String>,
+    pub held_content: Option<HeldContent>,
+}
+
+/// Files matching `pattern` are held, with the files that share their name or folder.
+#[derive(Debug, Deserialize)]
+pub struct HeldContent {
+    pub files: String,
+    pub pattern: String,
 }
 
 #[derive(Debug, Deserialize)]

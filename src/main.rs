@@ -13,6 +13,7 @@ mod review;
 mod run;
 mod ship;
 mod tokens;
+mod unstarted;
 
 use config::Project;
 use std::process::ExitCode;
