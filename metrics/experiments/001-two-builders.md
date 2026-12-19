@@ -1,6 +1,6 @@
 # 001: a stocked queue and two builders
 
-Status: running as a pilot since 2026-12-19. This protocol was written a few hours after the start, before any result was read. It can't prove that two builders are better.
+Status: running as a pilot since 2026-12-19. The first trial dispatch was RUR-420 at 04:38:47 UTC. This protocol was committed at 04:46:57 UTC, 8 minutes later and before any result. It can't prove that two builders are better.
 
 ## Question
 
@@ -27,13 +27,15 @@ Lock wait is reported without a prediction. It has no baseline, because logging 
 ## What counts
 
 - **Unit:** the issue, for rework, failed landings and lead commits. The day is too noisy: from 2026-11-23, PRs per lead day have mean 5.1 and standard deviation 4.8.
-- **Range:** the first 15 PRs dispatched after 2026-12-19 10:00 IST, or 10 lead days, whichever comes first.
-- **Exclusions:** none. A failure caused by the setup counts, with its cause noted.
+- **Range:** the first 15 PRs dispatched from 2026-12-19 04:38:47 UTC, or 10 lead days, whichever comes first.
+- **Failures:** every one counts. One caused by the setup has its cause noted.
+- **Exclusions:** RUR-430, dispatched at 04:19:20 UTC, because `ruru-lead` built it without a builder. RUR-428 was dispatched and shipped before the start. Both must be left out of the overlap measures by hand, because `harness.py` still counts their rows.
 - **PRs per day** is reported and decides nothing.
 
 ## Decision
 
-- Prediction 1 fails: the queue wasn't the constraint. Look at the lock and at the lead's dispatching.
+- Prediction 1 fails: the queue wasn't the only constraint. Look at the lock and at the lead's dispatching.
+- Lock wait grows while landed PRs don't: the shared lock is the likely limit, and the next experiment is about the gates.
 - Both predictions hold: keep it provisionally and run a controlled comparison.
 - Prediction 2 fails: go back to one builder and read every failure.
 
@@ -44,6 +46,18 @@ Lock wait is reported without a prediction. It has no baseline, because logging 
 - The trial issues are small fixes, so they may land more easily than the baseline's.
 - The lead knows about the trial.
 - The two overlap measures err in opposite directions. Active time drops a builder that is silent for over 10 minutes. Dispatch-to-ship time includes nights and abandoned work, and older dispatches are missing from the ledger.
+
+## Change log
+
+Reported by `ruru-lead`, times in UTC on 2026-12-19. These landed before the start, so the baseline ran without them.
+
+| Time | Change | Possible effect |
+|---|---|---|
+| 04:07, 04:10 | ruru-verify #12 and #13: cancellation proofs repaired, proofs run from the newest main | Fewer failed landings |
+| 04:10 | ninox #42: both proof gates use that copy | Fewer failed landings |
+| About 04:27 | `ruru-heavy` logs lock waits | None expected |
+
+Failed landings may therefore fall for reasons unrelated to the trial.
 
 ## How the builder measure was checked
 
