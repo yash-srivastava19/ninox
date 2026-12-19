@@ -58,7 +58,7 @@ fn failed(rollup: &Value) -> Vec<(usize, String)> {
         .into_iter()
         .enumerate()
         .filter(|(index, (_, state))| {
-            *state == CheckState::Failed && rollup[*index]["state"].is_null()
+            *state == CheckState::Failed && rollup[*index]["__typename"] == "CheckRun"
         })
         .map(|(index, (name, _))| (index, name))
         .collect()
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn only_a_failed_check_can_be_excused() {
-        let check = |name: &str, conclusion: &str| json!({"name": name, "status": "COMPLETED", "conclusion": conclusion});
+        let check = |name: &str, conclusion: &str| json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion});
         let rollup = json!([
             check("a", "SUCCESS"),
             check("b", "FAILURE"),
@@ -275,8 +275,7 @@ mod tests {
             {"name": "e", "status": "QUEUED", "conclusion": ""}
         ]);
         assert_eq!(failed(&rollup), [(1, "b".to_string())]);
-        let status =
-            json!([{"context": "b", "state": "FAILURE"}, {"context": "b", "state": "ERROR"}]);
+        let status = json!([{"context": "b", "state": "FAILURE"}, {"context": "b", "state": "ERROR"}, {"context": "b", "state": null}]);
         assert!(failed(&status).is_empty());
     }
 
