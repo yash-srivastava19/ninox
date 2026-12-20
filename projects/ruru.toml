@@ -17,20 +17,9 @@ branch_format = "rur-{n}-{slug}"
 gates = ["check"]
 pr_body = """Linear issue: {issue}
 
-## What changed
+{text}
 
-{subject}
-
-## How verified
-
-`./x check`: PASS (fmt, clippy, test, examples)
-
-## Checklist
-
-- [x] `cargo fmt --check`
-- [x] `cargo clippy --all-targets -- -D warnings`
-- [x] `cargo test`
-- [ ] Golden files read, not just accepted
+`./x check` passes.
 """
 
 [review]

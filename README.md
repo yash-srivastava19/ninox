@@ -37,11 +37,11 @@ ninox <project> pr
 ninox <project> dispatch <ISSUE-ID> --runner codex
 ninox <project> checkpoint --check <worktree>
 ninox <project> review <PR-NUMBER> --runner grok
-ninox <project> ship <ISSUE-ID> "feat(cli): describe the change"
+ninox <project> ship <ISSUE-ID> "feat(cli): describe the change" --text FILE
 ninox <project> land <PR-NUMBER>
 ```
 
-Dispatch creates a branch and worktree under the ninox cache, writes a prompt, and starts the selected builder. Check its final report and the worktree yourself. Review runs the configured gates and records a review event; `--runner` labels that event and does not launch a verifier. Run a verifier separately when your process requires one. Ship runs the project's configured ship gates, commits, pushes a branch, and opens or updates a PR. Land reviews and merges through the configured forge workflow; understand its cleanup behavior before using it. With `--without-ci`, land excuses a failed check only if the forge never started it for the reason in `[review.unstarted]`, and only when every changed file is on that section's safe list; every gate still has to pass.
+Dispatch creates a branch and worktree under the ninox cache, writes a prompt, and starts the selected builder. Check its final report and the worktree yourself. Review runs the configured gates and records a review event; `--runner` labels that event and does not launch a verifier. Run a verifier separately when your process requires one. Ship runs the project's configured ship gates, commits, pushes a branch, and opens or updates a PR. The optional `--text FILE` is the PR's text; keep the file outside the worktree. Without it, the PR holds only the issue and the check result. Land reviews and merges through the configured forge workflow; understand its cleanup behavior before using it. With `--without-ci`, land excuses a failed check only if the forge never started it for the reason in `[review.unstarted]`, and only when every changed file is on that section's safe list; every gate still has to pass.
 
 Useful read-only commands include `ninox <project> pr`, `ninox <project> ledger`, `ninox <project> tokens`, and `ninox <project> runners`.
 
