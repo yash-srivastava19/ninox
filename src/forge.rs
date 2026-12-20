@@ -28,6 +28,18 @@ pub fn create_pr(project: &Project, title: &str, body: &str) -> Result<String, S
         .to_string())
 }
 
+pub fn edit_body(project: &Project, url: &str, body: &str) -> Result<(), String> {
+    let edited = run::capture("gh", &["pr", "edit", url, "--body", body], &project.path)?;
+    if edited.ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "pushed, but the PR text wasn't updated\n{}",
+            edited.output
+        ))
+    }
+}
+
 pub fn view_pr(project: &Project, number: u32) -> Result<Value, String> {
     let viewed = run::capture(
         "gh",

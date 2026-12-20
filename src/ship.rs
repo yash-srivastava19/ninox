@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::config::{Project, Ship};
 use crate::forge;
@@ -10,15 +10,17 @@ const TYPES: &[&str] = &[
     "feat", "fix", "perf", "refactor", "test", "ci", "build", "chore", "docs",
 ];
 const SLUG_WORDS: usize = 6;
+const TEXT: &str = "--text";
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let prefix = &project.tracker.key_prefix;
-    let (issue, subject) = match args {
+    let (args, text_file) = split_text(args)?;
+    let (issue, subject) = match args.as_slice() {
         [issue, subject] => (Some(issue), subject),
         [subject] => (None, subject),
         _ => {
             return Err(format!(
-                "usage: ninox {} ship [{prefix}-n] \"type(scope): message\"",
+                "usage: ninox {} ship [{prefix}-n] \"type(scope): message\" [{TEXT} FILE]",
                 project.name
             ));
         }
@@ -30,6 +32,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
     let root = project.path.as_path();
     refuse_main_checkout(crate::git::is_linked_worktree(root)?, root)?;
+    let text = text_file.map(|file| read_text(root, &file)).transpose()?;
     let branch = current_branch(root)?;
     let main = project.base.rsplit('/').next().unwrap_or("main");
     let target = if branch == main {
@@ -73,13 +76,19 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     git(root, &["push", "-q", "-u", "origin", &target])?;
     println!("pushed {target}");
 
+    let text_body = body(
+        ship,
+        issue.map_or("none", |id| id.as_str()),
+        text.as_deref().unwrap_or_default(),
+    );
     let url = match forge::pr_url(project, &target)? {
-        Some(url) => url,
-        None => forge::create_pr(
-            project,
-            &title,
-            &body(ship, issue.map_or("none", |id| id.as_str()), subject),
-        )?,
+        Some(url) => {
+            if text.is_some() {
+                forge::edit_body(project, &url, &text_body)?;
+            }
+            url
+        }
+        None => forge::create_pr(project, &title, &text_body)?,
     };
     println!("{url}");
     let head = git(root, &["rev-parse", "HEAD"])?;
@@ -380,15 +389,45 @@ pub fn branch_name(ship: &Ship, number: Option<u32>, subject: &str) -> String {
     }
 }
 
-fn body(ship: &Ship, issue: &str, subject: &str) -> String {
-    ship.pr_body
-        .replace("{issue}", issue)
-        .replace("{subject}", subject)
+fn body(ship: &Ship, issue: &str, text: &str) -> String {
+    let template = ship.pr_body.replace("{issue}", issue);
+    match text.trim() {
+        "" => template.replace("{text}\n\n", ""),
+        text => template.replace("{text}", text),
+    }
+}
+
+fn split_text(args: &[String]) -> Result<(Vec<String>, Option<PathBuf>), String> {
+    let Some(flag) = args.iter().position(|arg| arg == TEXT) else {
+        return Ok((args.to_vec(), None));
+    };
+    let file = args
+        .get(flag + 1)
+        .ok_or_else(|| format!("{TEXT} needs a file"))?;
+    let rest = [&args[..flag], &args[flag + 2..]].concat();
+    Ok((rest, Some(PathBuf::from(file))))
+}
+
+fn read_text(root: &Path, file: &Path) -> Result<String, String> {
+    let shown = file.display();
+    let unreadable = |error| format!("not shipped, can't read {shown}: {error}");
+    let file = file.canonicalize().map_err(unreadable)?;
+    let root = root.canonicalize().map_err(unreadable)?;
+    if file.starts_with(root) {
+        return Err(format!(
+            "not shipped, {shown} is inside the worktree and would be committed; keep it outside"
+        ));
+    }
+    let text = std::fs::read_to_string(&file).map_err(unreadable)?;
+    if text.trim().is_empty() {
+        return Err(format!("not shipped, {shown} is empty"));
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::titled;
+    use super::{body, read_text, split_text, titled};
     use super::{
         branch_name, counted_lines, issue_number, refuse_bad_commit_subjects, refuse_main_checkout,
         refuse_nothing_to_ship, refuse_oversized, refuse_strays, strays, validate_subject,
@@ -494,6 +533,57 @@ mod tests {
             ),
             "rur-160-add-the-x-dev-tool-with"
         );
+    }
+
+    #[test]
+    fn the_pr_says_only_what_the_builder_wrote_and_the_real_result() {
+        let mut ship = ship();
+        ship.pr_body = "Issue: {issue}\n\n{text}\n\nChecks pass.\n".to_string();
+        assert_eq!(
+            body(&ship, "RUR-7", "## Why\n\nIt broke on {issue}.\n"),
+            "Issue: RUR-7\n\n## Why\n\nIt broke on {issue}.\n\nChecks pass.\n"
+        );
+        assert_eq!(body(&ship, "RUR-7", ""), "Issue: RUR-7\n\nChecks pass.\n");
+    }
+
+    #[test]
+    fn the_text_flag_can_stand_anywhere_and_needs_a_file() {
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        for given in [
+            args(&["RUR-7", "fix: x", "--text", "/t"]),
+            args(&["--text", "/t", "RUR-7", "fix: x"]),
+        ] {
+            let (rest, file) = split_text(&given).unwrap();
+            assert_eq!(rest, args(&["RUR-7", "fix: x"]));
+            assert_eq!(file.as_deref(), Some(std::path::Path::new("/t")));
+        }
+        assert_eq!(split_text(&args(&["fix: x"])).unwrap().1, None);
+        assert!(split_text(&args(&["fix: x", "--text"])).is_err());
+    }
+
+    #[test]
+    fn the_text_must_exist_say_something_and_stay_out_of_the_commit() {
+        let dir = std::env::temp_dir().join(format!("ninox-text-{}", std::process::id()));
+        let root = dir.join("tree");
+        std::fs::create_dir_all(&root).unwrap();
+        let write = |path: &std::path::Path, text: &str| std::fs::write(path, text).unwrap();
+        write(&dir.join("good"), "## Why\n");
+        write(&dir.join("empty"), " \n");
+        write(&root.join("inside"), "## Why\n");
+        assert_eq!(read_text(&root, &dir.join("good")).unwrap(), "## Why\n");
+        assert!(
+            read_text(&root, &dir.join("empty"))
+                .unwrap_err()
+                .contains("is empty")
+        );
+        assert!(
+            read_text(&root, &dir.join("missing"))
+                .unwrap_err()
+                .contains("can't read")
+        );
+        let inside = read_text(&root, &root.join("../tree/inside")).unwrap_err();
+        assert!(inside.contains("inside the worktree"), "{inside}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
