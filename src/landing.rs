@@ -88,13 +88,11 @@ pub fn missing_required(rollup: &Value, required: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn refusal(landing: &Landing) -> Option<Refusal> {
-    let view = landing.view;
+pub fn not_landable(view: &Value) -> Option<Refusal> {
     let Some(state) = view["state"].as_str() else {
         return Some(Refusal::Unreadable("state"));
     };
-    let current_head = view["headRefOid"].as_str().unwrap_or_default();
-    if current_head.is_empty() {
+    if head(view).is_empty() {
         return Some(Refusal::Unreadable("head commit"));
     }
     if view["baseRefName"].as_str().is_none() {
@@ -104,10 +102,30 @@ pub fn refusal(landing: &Landing) -> Option<Refusal> {
         return Some(Refusal::NotOpen(state.to_string()));
     }
     match view["isDraft"].as_bool() {
-        None => return Some(Refusal::Unreadable("draft flag")),
-        Some(true) => return Some(Refusal::Draft),
-        Some(false) => {}
+        None => Some(Refusal::Unreadable("draft flag")),
+        Some(true) => Some(Refusal::Draft),
+        Some(false) => None,
     }
+}
+
+pub fn merged_at(view: &Value, reviewed_head: &str) -> bool {
+    view["state"] == "MERGED" && !reviewed_head.is_empty() && head(view) == reviewed_head
+}
+
+pub fn from_our_repository(view: &Value) -> bool {
+    view["isCrossRepository"] == false
+}
+
+fn head(view: &Value) -> &str {
+    view["headRefOid"].as_str().unwrap_or_default()
+}
+
+pub fn refusal(landing: &Landing) -> Option<Refusal> {
+    let view = landing.view;
+    if let Some(refusal) = not_landable(view) {
+        return Some(refusal);
+    }
+    let current_head = head(view);
     if let Some(wrong) = wrong_base(view, landing.base) {
         return Some(wrong);
     }
@@ -145,7 +163,9 @@ pub fn refusal(landing: &Landing) -> Option<Refusal> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Landing, Refusal, refusal, wrong_base};
+    use super::{
+        Landing, Refusal, from_our_repository, merged_at, not_landable, refusal, wrong_base,
+    };
     use crate::pr::CheckState;
     use serde_json::{Value, json};
 
@@ -390,6 +410,40 @@ mod tests {
                 format!("refused, not open: the PR is {state}")
             );
         }
+    }
+
+    #[test]
+    fn a_closed_merged_or_draft_pr_is_refused_before_any_check_is_read() {
+        let mut pr = view(green());
+        pr["statusCheckRollup"] = Value::Null;
+        assert_eq!(not_landable(&pr), None);
+        for state in ["CLOSED", "MERGED"] {
+            pr["state"] = json!(state);
+            assert_eq!(not_landable(&pr), Some(Refusal::NotOpen(state.to_string())));
+        }
+        pr["state"] = json!("OPEN");
+        pr["isDraft"] = json!(true);
+        assert_eq!(not_landable(&pr), Some(Refusal::Draft));
+    }
+
+    #[test]
+    fn a_failed_merge_call_counts_as_merged_only_at_the_reviewed_commit() {
+        let mut pr = view(green());
+        assert!(!merged_at(&pr, "aaa"));
+        pr["state"] = json!("CLOSED");
+        assert!(!merged_at(&pr, "aaa"));
+        pr["state"] = json!("MERGED");
+        assert!(merged_at(&pr, "aaa"));
+        assert!(!merged_at(&pr, "bbb"));
+        assert!(!merged_at(&pr, ""));
+        assert!(!merged_at(&json!({"state": "MERGED"}), ""));
+    }
+
+    #[test]
+    fn only_a_branch_known_to_be_ours_is_cleaned_up() {
+        assert!(from_our_repository(&json!({"isCrossRepository": false})));
+        assert!(!from_our_repository(&json!({"isCrossRepository": true})));
+        assert!(!from_our_repository(&json!({})));
     }
 
     #[test]

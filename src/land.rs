@@ -13,6 +13,8 @@ use crate::run;
 use crate::unstarted;
 
 const KEEP_OPEN: &str = "--keep-open";
+const MERGE_READS: u32 = 3;
+const BETWEEN_READS: std::time::Duration = std::time::Duration::from_secs(3);
 
 struct Flags {
     number: u32,
@@ -35,9 +37,12 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         without_ci,
     } = parse_args(project, &known, args)?;
 
+    let first = forge::view_pr(project, number).map_err(refused)?;
+    stop_if_not_landable(&first)?;
     let assessment = review::assess(project, number).map_err(refused)?;
     println!("{}", assessment.report);
     let current = forge::view_pr(project, number).map_err(refused)?;
+    stop_if_not_landable(&current)?;
     let rollup = &current["statusCheckRollup"];
     if pr::ci_state(rollup) == "pending" {
         rerun_stuck(project, rollup).map_err(refused)?;
@@ -64,7 +69,12 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         &allowed,
     )?;
 
-    forge::squash_merge(project, number, &assessment.title, &assessment.head).map_err(refused)?;
+    if let Err(error) = forge::squash_merge(project, number, &assessment.title, &assessment.head) {
+        if !merged_anyway(&assessment.head, || forge::view_pr(project, number)) {
+            return Err(refused(error));
+        }
+        eprintln!("warning: #{number} is merged, though the merge call failed: {error}");
+    }
     println!("merged #{number}");
     if !excused.is_empty() {
         println!("landed without CI, {} checks never started", excused.len());
@@ -78,23 +88,8 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     });
     ledger::record(&row);
 
-    let main = main_checkout(&project.path);
-    remove_worktree(&project.path, &assessment.branch);
-    let remote = project
-        .base
-        .split_once('/')
-        .map_or("origin", |(remote, _)| remote);
-    let merged = forge::MergedBranch {
-        name: assessment.branch.clone(),
-        head: assessment.head.clone(),
-    };
-    let _ = git(&main, &["fetch", "-q", "--prune", remote]);
-    match prune::finish(&main, remote, &merged, true) {
-        Ok(_) => {}
-        Err(error) => eprintln!(
-            "warning: merged, but could not delete {}: {error}",
-            merged.name
-        ),
+    if landing::from_our_repository(&current) {
+        clean_up_branch(project, &assessment);
     }
     let tracker = &project.tracker;
     match issue::in_title(&tracker.key_prefix, &assessment.title) {
@@ -113,6 +108,43 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         ),
     }
     Ok(())
+}
+
+fn stop_if_not_landable(view: &serde_json::Value) -> Result<(), String> {
+    landing::not_landable(view).map_or(Ok(()), |refusal| Err(refusal.to_string()))
+}
+
+fn merged_anyway(
+    reviewed_head: &str,
+    mut read: impl FnMut() -> Result<serde_json::Value, String>,
+) -> bool {
+    (0..MERGE_READS).any(|attempt| {
+        if attempt > 0 {
+            std::thread::sleep(BETWEEN_READS);
+        }
+        read().is_ok_and(|view| landing::merged_at(&view, reviewed_head))
+    })
+}
+
+fn clean_up_branch(project: &Project, assessment: &review::Assessment) {
+    let main = main_checkout(&project.path);
+    remove_worktree(&project.path, &assessment.branch);
+    let remote = project
+        .base
+        .split_once('/')
+        .map_or("origin", |(remote, _)| remote);
+    let merged = forge::MergedBranch {
+        name: assessment.branch.clone(),
+        head: assessment.head.clone(),
+    };
+    let _ = git(&main, &["fetch", "-q", "--prune", remote]);
+    match prune::finish(&main, remote, &merged, true) {
+        Ok(_) => {}
+        Err(error) => eprintln!(
+            "warning: merged, but could not delete {}: {error}",
+            merged.name
+        ),
+    }
 }
 
 fn refused(error: String) -> String {
@@ -232,8 +264,9 @@ fn worktree_for_branch(porcelain: &str, branch: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::Path;
 
-    use super::{Refusal, refused, stop_reason, worktree_for_branch};
+    use super::{Refusal, merged_anyway, refused, stop_reason, worktree_for_branch};
     use crate::review::Held;
+    use serde_json::json;
 
     fn held(flag: &str) -> Vec<Held> {
         vec![Held {
@@ -270,6 +303,25 @@ mod tests {
         assert!(error.lines().next().unwrap().contains("refused"));
         let own = "refused, changed head: x".to_string();
         assert_eq!(refused(own.clone()), own);
+    }
+
+    #[test]
+    fn a_merge_seen_on_a_later_read_still_counts() {
+        let mut reads = vec![
+            Ok(json!({"state": "MERGED", "headRefOid": "aaa"})),
+            Err("gh is down".to_string()),
+        ];
+        assert!(merged_anyway("aaa", || reads.pop().unwrap()));
+    }
+
+    #[test]
+    fn a_merge_that_never_shows_up_is_not_assumed() {
+        let mut reads = 0;
+        assert!(!merged_anyway("aaa", || {
+            reads += 1;
+            Ok(json!({"state": "OPEN", "headRefOid": "aaa"}))
+        }));
+        assert_eq!(reads, 3);
     }
 
     #[test]
