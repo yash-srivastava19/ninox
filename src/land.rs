@@ -70,7 +70,9 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     )?;
 
     if let Err(error) = forge::squash_merge(project, number, &assessment.title, &assessment.head) {
-        if !merged_anyway(&assessment.head, || forge::view_pr(project, number)) {
+        if !merged_anyway(&assessment.head, &project.base, || {
+            forge::view_pr(project, number)
+        }) {
             return Err(refused(error));
         }
         eprintln!("warning: #{number} is merged, though the merge call failed: {error}");
@@ -90,6 +92,11 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
 
     if landing::from_our_repository(&current) {
         clean_up_branch(project, &assessment);
+    } else {
+        println!(
+            "kept {}: the PR isn't known to come from this repository",
+            assessment.branch
+        );
     }
     let tracker = &project.tracker;
     match issue::in_title(&tracker.key_prefix, &assessment.title) {
@@ -116,13 +123,14 @@ fn stop_if_not_landable(view: &serde_json::Value) -> Result<(), String> {
 
 fn merged_anyway(
     reviewed_head: &str,
+    base: &str,
     mut read: impl FnMut() -> Result<serde_json::Value, String>,
 ) -> bool {
     (0..MERGE_READS).any(|attempt| {
         if attempt > 0 {
             std::thread::sleep(BETWEEN_READS);
         }
-        read().is_ok_and(|view| landing::merged_at(&view, reviewed_head))
+        read().is_ok_and(|view| landing::merged_at(&view, reviewed_head, base))
     })
 }
 
@@ -308,16 +316,16 @@ mod tests {
     #[test]
     fn a_merge_seen_on_a_later_read_still_counts() {
         let mut reads = vec![
-            Ok(json!({"state": "MERGED", "headRefOid": "aaa"})),
+            Ok(json!({"state": "MERGED", "headRefOid": "aaa", "baseRefName": "main"})),
             Err("gh is down".to_string()),
         ];
-        assert!(merged_anyway("aaa", || reads.pop().unwrap()));
+        assert!(merged_anyway("aaa", "origin/main", || reads.pop().unwrap()));
     }
 
     #[test]
     fn a_merge_that_never_shows_up_is_not_assumed() {
         let mut reads = 0;
-        assert!(!merged_anyway("aaa", || {
+        assert!(!merged_anyway("aaa", "origin/main", || {
             reads += 1;
             Ok(json!({"state": "OPEN", "headRefOid": "aaa"}))
         }));

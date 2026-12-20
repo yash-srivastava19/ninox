@@ -108,8 +108,11 @@ pub fn not_landable(view: &Value) -> Option<Refusal> {
     }
 }
 
-pub fn merged_at(view: &Value, reviewed_head: &str) -> bool {
-    view["state"] == "MERGED" && !reviewed_head.is_empty() && head(view) == reviewed_head
+pub fn merged_at(view: &Value, reviewed_head: &str, base: &str) -> bool {
+    view["state"] == "MERGED"
+        && !reviewed_head.is_empty()
+        && head(view) == reviewed_head
+        && view["baseRefName"] == base_branch(base)
 }
 
 pub fn from_our_repository(view: &Value) -> bool {
@@ -429,14 +432,17 @@ mod tests {
     #[test]
     fn a_failed_merge_call_counts_as_merged_only_at_the_reviewed_commit() {
         let mut pr = view(green());
-        assert!(!merged_at(&pr, "aaa"));
+        let merged = |pr: &Value, head: &str| merged_at(pr, head, "origin/main");
+        assert!(!merged(&pr, "aaa"));
         pr["state"] = json!("CLOSED");
-        assert!(!merged_at(&pr, "aaa"));
+        assert!(!merged(&pr, "aaa"));
         pr["state"] = json!("MERGED");
-        assert!(merged_at(&pr, "aaa"));
-        assert!(!merged_at(&pr, "bbb"));
-        assert!(!merged_at(&pr, ""));
-        assert!(!merged_at(&json!({"state": "MERGED"}), ""));
+        assert!(merged(&pr, "aaa"));
+        assert!(!merged(&pr, "bbb"));
+        assert!(!merged(&pr, ""));
+        assert!(!merged(&json!({"state": "MERGED"}), ""));
+        pr["baseRefName"] = json!("release");
+        assert!(!merged(&pr, "aaa"));
     }
 
     #[test]

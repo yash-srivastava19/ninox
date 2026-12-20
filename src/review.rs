@@ -35,6 +35,7 @@ pub struct Assessment {
     pub risk_class: Option<String>,
     pub ticket: Option<String>,
     pub touched: Vec<String>,
+    _lock: Lock,
 }
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
@@ -101,7 +102,7 @@ pub fn fetch_base(project: &Project) -> Result<String, String> {
 pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     let root = project.path.as_path();
     let (remote, branch) = project.base.split_once('/').unwrap_or(("origin", "main"));
-    let _lock = Lock::take(&cache_dir(project).join("locks"), number)?;
+    let lock = Lock::take(&cache_dir(project).join("locks"), number)?;
     let view = forge::view_pr(project, number)?;
     if let Some(wrong) = landing::wrong_base(&view, &project.base) {
         return Err(wrong.to_string());
@@ -189,6 +190,7 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
         ticket: issue::in_title(&project.tracker.key_prefix, title),
         report: report.join("\n"),
         touched,
+        _lock: lock,
     })
 }
 
