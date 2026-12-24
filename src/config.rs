@@ -48,6 +48,12 @@ pub struct Docs {
 }
 
 impl Project {
+    pub fn base_branch(&self) -> &str {
+        self.base
+            .split_once('/')
+            .map_or(&self.base, |(_, branch)| branch)
+    }
+
     pub fn repos(&self) -> Vec<String> {
         let owner = self.github.split('/').next().unwrap_or_default();
         let dirs = [&self.path, &self.docs.path, &self.private["bench"]];
