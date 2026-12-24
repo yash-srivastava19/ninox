@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Experiment 003: is the power-saver profile alone enough to slow the gates?
+# Runs on mains, on one commit, from the 03:30 nightly queue, which holds the heavy lock.
+# Order: performance, power-saver, power-saver, performance. The old profile is restored on exit.
+# Decided before the run, on the sum of the four gates, power-saver over performance, for each pair:
+#   both 2.5 or more: the profile alone is enough. Both below 1.5: the battery matters. Otherwise: unclear.
+#   Void if the two performance arms differ by more than 15%, or if any gate fails or the laptop leaves mains.
+set -u
+commit=df7fd6330da99135a26db673f3f69ee575166fc8
+gates="check determinism sanitize smoke"
+src=$HOME/Desktop/Programming/2026_Q4_Projects/ruru
+power=${POWER_DIR:-/sys/class/power_supply}
+cpus=${CPU_DIR:-/sys/devices/system/cpu}
+loadavg=${LOADAVG:-/proc/loadavg}
+out=$HOME/.cache/ruru/nightly/$(date +%F)/power-profile
+tree=$HOME/.cache/ruru/power-profile-tree
+sampler=
+
+say() { echo "$(date '+%T') $*"; }
+stop() { say "stopped: $*"; exit 1; }
+on_mains() { cat "$power"/A*/online 2>/dev/null | grep -q 1; }
+settle() {
+  for _ in $(seq 0 "${QUIET_TRIES:-180}"); do
+    awk '{ exit !($1 < 1.0) }' "$loadavg" && return 0
+    sleep "${QUIET_STEP:-5}"
+  done
+  return 1
+}
+sample_clock() {
+  while :; do
+    cat "$cpus"/cpu[0-9]*/cpufreq/scaling_cur_freq | awk '{ s += $1 } END { if (NR) printf "%.0f\n", s / NR / 1000 }'
+    sleep "${SAMPLE_STEP:-5}"
+  done
+}
+stop_sampler() {
+  [ -n "$sampler" ] && kill "$sampler" 2>/dev/null && wait "$sampler" 2>/dev/null
+  sampler=
+}
+cleanup() {
+  stop_sampler
+  powerprofilesctl set "$before"
+  git -C "$src" worktree remove --force "$tree" 2>/dev/null
+}
+
+before=$(powerprofilesctl get) || stop "can't read the power profile"
+on_mains || stop "not on mains"
+[ -e "$tree" ] && stop "$tree already exists"
+mkdir -p "$out"
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+git -C "$src" worktree add -q --detach "$tree" "$commit" || stop "can't check out $commit"
+cd "$tree" || stop "no worktree"
+export RURU_BASE=$commit CARGO_TARGET_DIR=$HOME/.cache/ruru/power-profile-target
+
+powerprofilesctl set performance || stop "can't set the profile"
+for gate in $gates; do
+  ./x "$gate" > "$out/warmup-$gate.log" 2>&1 || stop "warm-up $gate failed, see $out/warmup-$gate.log"
+done
+
+printf 'arm\tprofile\tgate\tseconds\texit\tload_before\n' > "$out/times.tsv"
+arm=0
+for profile in performance power-saver power-saver performance; do
+  arm=$((arm + 1))
+  powerprofilesctl set "$profile" || stop "can't set $profile"
+  settle || stop "load stayed at or above 1.0 before arm $arm"
+  load=$(cut -d' ' -f1 "$loadavg")
+  touch compiler/src/main.rs
+  sample_clock > "$out/$arm-$profile-mhz.txt" &
+  sampler=$!
+  for gate in $gates; do
+    on_mains || stop "left mains in arm $arm"
+    [ "$(powerprofilesctl get)" = "$profile" ] || stop "the profile changed in arm $arm"
+    start=$(date +%s.%N)
+    ./x "$gate" > "$out/$arm-$profile-$gate.log" 2>&1
+    code=$?
+    seconds=$(awk -v a="$start" -v b="$(date +%s.%N)" 'BEGIN { printf "%.2f", b - a }')
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$arm" "$profile" "$gate" "$seconds" "$code" "$load" >> "$out/times.tsv"
+    [ "$code" = 0 ] || stop "$gate failed in arm $arm"
+  done
+  on_mains || stop "left mains in arm $arm"
+  stop_sampler
+  say "arm $arm $profile: mean clock $(awk '{ s += $1 } END { if (NR) printf "%.0f MHz from %d samples", s / NR, NR }' "$out/$arm-$profile-mhz.txt")"
+done
+
+cat "$out/times.tsv"
+awk -F'\t' 'NR > 1 { t[$1] += $4 } END {
+  gap = (t[1] > t[4] ? t[1] / t[4] : t[4] / t[1]) - 1
+  a = t[2] / t[1]; b = t[3] / t[4]
+  printf "sums: performance %.1f and %.1f s, power-saver %.1f and %.1f s\n", t[1], t[4], t[2], t[3]
+  printf "pair 1: %.2f, pair 2: %.2f, performance arms differ by %.0f%%\n", a, b, gap * 100
+  if (gap > 0.15) print "verdict: void"
+  else if (a >= 2.5 && b >= 2.5) print "verdict: the profile alone is enough"
+  else if (a < 1.5 && b < 1.5) print "verdict: the battery matters"
+  else print "verdict: unclear, both may matter"
+}' "$out/times.tsv" | tee "$out/verdict.txt"
