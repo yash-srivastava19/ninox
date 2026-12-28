@@ -337,15 +337,12 @@ pub fn squash_merge(
     subject: &str,
     head: &str,
 ) -> Result<(), String> {
+    let message = squash_message(number);
     let merged = send(
         project,
         "PUT",
         &format!("pulls/{number}/merge"),
-        &[
-            ("merge_method", "squash"),
-            ("commit_title", subject),
-            ("sha", head),
-        ],
+        &squash_fields(subject, &message, head),
     )
     .map_err(|error| format!("gh could not merge PR {number}\n{error}"))?;
     if merged["merged"] == true {
@@ -353,6 +350,23 @@ pub fn squash_merge(
     } else {
         Err(format!("GitHub did not confirm that PR {number} merged"))
     }
+}
+
+fn squash_message(number: u32) -> String {
+    format!("Squashed from pull request #{number}.")
+}
+
+fn squash_fields<'a>(
+    subject: &'a str,
+    message: &'a str,
+    head: &'a str,
+) -> [(&'static str, &'a str); 4] {
+    [
+        ("merge_method", "squash"),
+        ("commit_title", subject),
+        ("commit_message", message),
+        ("sha", head),
+    ]
 }
 
 pub struct MergedBranch {
@@ -388,7 +402,8 @@ fn first_url(listed: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        collect_pages, epoch_seconds, first_url, merged_of, rollup_of, stuck_run_ids, view,
+        collect_pages, epoch_seconds, first_url, merged_of, rollup_of, squash_fields,
+        squash_message, stuck_run_ids, view,
     };
     use crate::{landing, pr};
     use serde_json::{Value, json};
@@ -405,6 +420,14 @@ mod tests {
         let url = "https://github.com/o/r/pull/7";
         assert_eq!(first_url(&json!([{"html_url": url}])).as_deref(), Some(url));
         assert_eq!(first_url(&json!([])), None);
+    }
+
+    #[test]
+    fn a_squash_merge_always_sends_its_own_commit_message() {
+        let message = squash_message(7);
+        let fields = squash_fields("fix: a (#7)", &message, "aaa");
+        assert!(fields.contains(&("commit_message", "Squashed from pull request #7.")));
+        assert!(fields.contains(&("sha", "aaa")));
     }
 
     #[test]
