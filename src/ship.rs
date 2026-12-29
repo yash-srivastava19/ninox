@@ -76,11 +76,16 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     git(root, &["push", "-q", "-u", "origin", &target])?;
     println!("pushed {target}");
 
-    let text_body = body(
+    let mut text_body = body(
         ship,
         issue.map_or("none", |id| id.as_str()),
         text.as_deref().unwrap_or_default(),
     );
+    if let Some(footer) = &ship.footer
+        && std::env::var_os(&footer.env).is_some()
+    {
+        text_body = with_footer(&text_body, &footer.text);
+    }
     let url = match forge::pr_url(project, &target)? {
         Some(url) => {
             if text.is_some() {
@@ -397,7 +402,16 @@ fn body(ship: &Ship, issue: &str, text: &str) -> String {
     }
 }
 
-fn split_text(args: &[String]) -> Result<(Vec<String>, Option<PathBuf>), String> {
+fn with_footer(body: &str, footer: &str) -> String {
+    let (body, footer) = (body.trim_end(), footer.trim());
+    if body.ends_with(footer) {
+        format!("{body}\n")
+    } else {
+        format!("{body}\n\n{footer}\n")
+    }
+}
+
+pub(crate) fn split_text(args: &[String]) -> Result<(Vec<String>, Option<PathBuf>), String> {
     let Some(flag) = args.iter().position(|arg| arg == TEXT) else {
         return Ok((args.to_vec(), None));
     };
@@ -427,7 +441,7 @@ fn read_text(root: &Path, file: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{body, read_text, split_text, titled};
+    use super::{body, read_text, split_text, titled, with_footer};
     use super::{
         branch_name, counted_lines, issue_number, refuse_bad_commit_subjects, refuse_main_checkout,
         refuse_nothing_to_ship, refuse_oversized, refuse_strays, strays, validate_subject,
@@ -473,6 +487,7 @@ mod tests {
             branch_format: "rur-{n}-{slug}".to_string(),
             gates: vec!["check".to_string()],
             pr_body: String::new(),
+            footer: None,
         }
     }
 
@@ -544,6 +559,14 @@ mod tests {
             "Issue: RUR-7\n\n## Why\n\nIt broke on {issue}.\n\nChecks pass.\n"
         );
         assert_eq!(body(&ship, "RUR-7", ""), "Issue: RUR-7\n\nChecks pass.\n");
+    }
+
+    #[test]
+    fn the_footer_ends_the_body_once() {
+        let footer = "---\n_Made here_\n";
+        let once = with_footer("## Why\n\nx\n", footer);
+        assert_eq!(once, "## Why\n\nx\n\n---\n_Made here_\n");
+        assert_eq!(with_footer(&once, footer), once);
     }
 
     #[test]

@@ -179,7 +179,15 @@ fn split_labels<'a>(rest: &[&'a str]) -> Result<(&'a str, Vec<&'a str>), String>
     Ok((body, labels))
 }
 
+pub fn has_key(tracker: &Tracker) -> bool {
+    api_key(tracker).is_ok()
+}
+
 fn api_key(tracker: &Tracker) -> Result<String, String> {
+    let set = std::env::var(&tracker.env_var).unwrap_or_default();
+    if !set.trim().is_empty() {
+        return Ok(set.trim().to_string());
+    }
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
     let path = tracker.env_file.replacen('~', &home, 1);
     let var = &tracker.env_var;

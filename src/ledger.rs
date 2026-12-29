@@ -43,7 +43,12 @@ pub fn baseline_path() -> PathBuf {
     ninox_root().join("metrics").join("ledger.jsonl")
 }
 
+const LEDGER_FILE: &str = "NINOX_LEDGER";
+
 pub fn live_path(project: &str) -> PathBuf {
+    if let Some(file) = shared_file() {
+        return file;
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     PathBuf::from(home)
         .join(".cache/ninox")
@@ -51,8 +56,32 @@ pub fn live_path(project: &str) -> PathBuf {
         .join("ledger.jsonl")
 }
 
+/// Machines that share a ledger folder each write a file of their own, so no write is lost.
+fn shared_file() -> Option<PathBuf> {
+    std::env::var_os(LEDGER_FILE)
+        .filter(|file| !file.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn all_rows(project: &str) -> Vec<Row> {
-    read_all(&baseline_path(), &live_path(project))
+    let Some(file) = shared_file() else {
+        return read_all(&baseline_path(), &live_path(project));
+    };
+    let mut rows = read_rows(&baseline_path());
+    rows.extend(read_dir_rows(file.parent().unwrap_or(Path::new("."))));
+    rows
+}
+
+fn read_dir_rows(dir: &Path) -> Vec<Row> {
+    let mut rows: Vec<Row> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|kind| kind == "jsonl"))
+        .flat_map(|path| read_rows(&path))
+        .collect();
+    rows.sort_by(|a, b| a.ts.cmp(&b.ts));
+    rows
 }
 
 fn read_all(baseline: &Path, live: &Path) -> Vec<Row> {
@@ -293,6 +322,7 @@ mod tests {
             branch_format: String::new(),
             gates: Vec::new(),
             pr_body: String::new(),
+            footer: None,
         }
     }
 
@@ -327,6 +357,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_shared_folder_gives_every_machines_rows_in_time_order() {
+        let dir = scratch("shared");
+        let at = |ts: &str, event: &str| Row {
+            ts: ts.to_string(),
+            ..row(event)
+        };
+        append(&dir.join("a.jsonl"), &at("2026-12-29T02:00:00Z", "land")).unwrap();
+        append(&dir.join("b.jsonl"), &at("2026-12-29T01:00:00Z", "ship")).unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        let events: Vec<String> = read_dir_rows(&dir).into_iter().map(|r| r.event).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(events, ["ship", "land"]);
     }
 
     #[test]
