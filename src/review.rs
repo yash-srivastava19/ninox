@@ -110,11 +110,17 @@ pub fn assess(project: &Project, number: u32) -> Result<Assessment, String> {
     let title = view["title"].as_str().unwrap_or_default();
     let body = view["body"].as_str().unwrap_or_default();
     git(root, &["fetch", "-q", remote, branch])?;
+    let fetched = format!("refs/ninox/pr-{number}");
     git(
         root,
-        &["fetch", "-q", remote, &format!("pull/{number}/head")],
+        &[
+            "fetch",
+            "-q",
+            remote,
+            &format!("+pull/{number}/head:{fetched}"),
+        ],
     )?;
-    let head = git(root, &["rev-parse", "FETCH_HEAD"])?.trim().to_string();
+    let head = git(root, &["rev-parse", &fetched])?.trim().to_string();
     let listed = view["headRefOid"].as_str().unwrap_or_default();
     if listed.is_empty() {
         return Err("refused, PR unreadable: the PR view has no head commit".to_string());
