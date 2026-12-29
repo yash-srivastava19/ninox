@@ -81,9 +81,11 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
         issue.map_or("none", |id| id.as_str()),
         text.as_deref().unwrap_or_default(),
     );
-    if let Some(footer) = &ship.footer
-        && std::env::var_os(&footer.env).is_some()
-    {
+    let footer = ship
+        .footer
+        .as_ref()
+        .filter(|footer| std::env::var_os(&footer.env).is_some());
+    if let Some(footer) = footer {
         text_body = with_footer(&text_body, &footer.text);
     }
     let url = match forge::pr_url(project, &target)? {
@@ -93,7 +95,13 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             }
             url
         }
-        None => forge::create_pr(project, &target, &title, &text_body)?,
+        None => {
+            let url = forge::create_pr(project, &target, &title, &text_body)?;
+            if footer.is_some() {
+                forge::edit_body(project, &url, &text_body)?;
+            }
+            url
+        }
     };
     println!("{url}");
     let head = git(root, &["rev-parse", "HEAD"])?;

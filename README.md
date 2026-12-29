@@ -45,6 +45,14 @@ Dispatch creates a branch and worktree under the ninox cache, writes a prompt, a
 
 Useful read-only commands include `ninox <project> pr`, `ninox <project> ledger`, `ninox <project> tokens`, and `ninox <project> runners`.
 
+## In a cloud session
+
+With the project's repositories next to this one, `./scripts/cloud.sh` installs what the gates need, builds ninox and puts it on your `PATH`. Run it once per session. After that:
+
+- `ship` and `checkpoint` act on the worktree you run them in.
+- Without a tracker key, `dispatch RUR-n --text FILE` takes the issue from a file, with the title on its first line. `land` merges and cleans up, then says which issue to close by hand. A key can also come from the environment variable named in the project's tracker settings.
+- `NINOX_LEDGER` names this machine's ledger file. Reports read every `.jsonl` file in its folder, so machines that share a folder share a ledger.
+
 ## Configuration and limits
 
 The checked-in example is specific to the ruru language project. Ninox does not yet provide the planned `init`, `doctor`, or external per-project configuration directory. Each project needs a TOML definition in `projects/` and project-owned gate scripts. Read the configuration and command implementation before adapting it.

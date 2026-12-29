@@ -35,7 +35,8 @@ pub struct Ship {
 }
 
 /// Text at the end of a PR's body, only where `env` is set. A cloud session's GitHub access
-/// adds a line of its own to a body without one, and a project's lint can refuse that line.
+/// puts a session link in the body of a new PR, which a project's lint can refuse. It keeps
+/// this text in an edited one, so `ship` saves the body again right after opening the PR.
 #[derive(Debug, Deserialize)]
 pub struct Footer {
     pub env: String,
