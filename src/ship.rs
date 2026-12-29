@@ -88,7 +88,7 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
             }
             url
         }
-        None => forge::create_pr(project, &title, &text_body)?,
+        None => forge::create_pr(project, &target, &title, &text_body)?,
     };
     println!("{url}");
     let head = git(root, &["rev-parse", "HEAD"])?;

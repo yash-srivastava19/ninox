@@ -1,33 +1,15 @@
 use serde_json::Value;
 
 use crate::config::Project;
-use crate::run;
+use crate::forge;
 
 pub fn run(project: &Project, _args: &[String]) -> Result<(), String> {
     let mut lines = Vec::new();
     for slug in project.repos() {
-        let listed = run::capture(
-            "gh",
-            &[
-                "pr",
-                "list",
-                "-R",
-                &slug,
-                "--json",
-                "number,title,statusCheckRollup",
-            ],
-            &project.path,
-        )?;
-        if !listed.ok {
-            return Err(format!(
-                "gh failed for {slug}\n{}",
-                run::salient(&listed.output)
-            ));
-        }
         lines.extend(summarize(
             slug.rsplit('/').next().unwrap_or(&slug),
-            &listed.output,
-        )?);
+            &forge::open_prs(project, &slug)?,
+        ));
     }
     println!(
         "{}",
@@ -40,11 +22,8 @@ pub fn run(project: &Project, _args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn summarize(repo: &str, listed: &str) -> Result<Vec<String>, String> {
-    let prs: Vec<Value> =
-        serde_json::from_str(listed).map_err(|error| format!("unreadable gh output: {error}"))?;
-    Ok(prs
-        .iter()
+fn summarize(repo: &str, prs: &[Value]) -> Vec<String> {
+    prs.iter()
         .map(|pr| {
             format!(
                 "{repo} #{} {} {}",
@@ -53,7 +32,7 @@ fn summarize(repo: &str, listed: &str) -> Result<Vec<String>, String> {
                 pr["title"].as_str().unwrap_or_default()
             )
         })
-        .collect())
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +129,8 @@ mod tests {
             {"number":12,"title":"c","statusCheckRollup":[{"status":"IN_PROGRESS","conclusion":""}]},
             {"number":13,"title":"d","statusCheckRollup":[]}
         ]"#;
-        let lines = summarize("ruru", json).unwrap();
+        let prs: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
+        let lines = summarize("ruru", &prs);
         assert_eq!(
             lines,
             [
