@@ -10,10 +10,17 @@ use crate::review::cache_dir;
 use crate::ship;
 
 pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
-    let (id, runner) = parse_args(project, args)?;
+    let (args, issue_file) = ship::split_text(args)?;
+    let (id, runner) = parse_args(project, &args)?;
     let id = &id;
     let number = ship::issue_number(&project.tracker.key_prefix, id)?;
-    let (title, description) = issue::fetch(&project.tracker, id)?;
+    let (title, description) =
+        match issue_file {
+            Some(file) => issue_text(&std::fs::read_to_string(&file).map_err(|error| {
+                format!("not dispatched, can't read {}: {error}", file.display())
+            })?)?,
+            None => issue::fetch(&project.tracker, id)?,
+        };
     let branch = ship::branch_name(&project.ship, Some(number), &title);
     let work = cache_dir(project).join("work");
     std::fs::create_dir_all(&work).map_err(|error| error.to_string())?;
@@ -79,12 +86,22 @@ Your sandbox keeps git's own files read-only, so `git fetch`, `git commit` and `
 Heavy commands (`./x check`, `./x fuzz`, `./x sanitize`) take a machine-wide lock and may wait up to an hour while another job runs. Waiting is normal: let the command wait, and never report the wait as a blocker.
 ";
 
+/// The issue from a file, for a machine with no tracker key: its title, then its description.
+fn issue_text(text: &str) -> Result<(String, String), String> {
+    let (title, description) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
+    let title = title.trim_start_matches('#').trim();
+    if title.is_empty() {
+        return Err("not dispatched, the issue file has no title on its first line".to_string());
+    }
+    Ok((title.to_string(), description.trim().to_string()))
+}
+
 fn parse_args(project: &Project, args: &[String]) -> Result<(String, Runner), String> {
     match args {
         [id] => Ok((id.clone(), project.builder_runner)),
         [id, flag, name] if flag == "--runner" => Ok((id.clone(), Runner::parse(name)?)),
         _ => Err(format!(
-            "usage: ninox {} dispatch {}-n [--runner claude|codex|grok]",
+            "usage: ninox {} dispatch {}-n [--runner claude|codex|grok] [--text FILE]",
             project.name, project.tracker.key_prefix
         )),
     }
@@ -234,6 +251,14 @@ mod tests {
         assert!(prompt.contains("at most 25 files") && prompt.contains("/w/rur-9"));
         assert!(!prompt.contains('{'), "{prompt}");
         assert!(prompt.contains("emitted C text") && prompt.contains("checkpoint --check"));
+    }
+
+    #[test]
+    fn an_issue_file_starts_with_the_title() {
+        let read = super::issue_text("# Do x\n\nDetails\n\nMore\n").unwrap();
+        assert_eq!(read, ("Do x".to_string(), "Details\n\nMore".to_string()));
+        assert_eq!(super::issue_text("Do x").unwrap().1, "");
+        assert!(super::issue_text(" \n").is_err());
     }
 
     #[test]

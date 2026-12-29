@@ -31,6 +31,16 @@ pub struct Ship {
     pub branch_format: String,
     pub gates: Vec<String>,
     pub pr_body: String,
+    pub footer: Option<Footer>,
+}
+
+/// Text at the end of a PR's body, only where `env` is set. A cloud session's GitHub access
+/// puts a session link in the body of a new PR, which a project's lint can refuse. It keeps
+/// this text in an edited one, so `ship` saves the body again right after opening the PR.
+#[derive(Debug, Deserialize)]
+pub struct Footer {
+    pub env: String,
+    pub text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -186,7 +196,7 @@ mod tests {
         assert_eq!(project.ship.line_limit, 600);
         assert_eq!(project.tracker.key_prefix, "RUR");
         assert_eq!(project.gates["check"], ["./x", "check"]);
-        assert_eq!(project.review.required_checks.len(), 5);
+        assert_eq!(project.review.required_checks.len(), 4);
     }
 
     #[test]

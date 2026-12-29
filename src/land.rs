@@ -101,6 +101,9 @@ pub fn run(project: &Project, args: &[String]) -> Result<(), String> {
     let tracker = &project.tracker;
     match issue::in_title(&tracker.key_prefix, &assessment.title) {
         Some(id) if keep_open => println!("{id} stays open"),
+        Some(id) if !issue::has_key(tracker) => {
+            println!("no tracker key here: move {id} to Done and archive it yourself");
+        }
         Some(id) => {
             issue::move_to(tracker, &id, "Done")
                 .map_err(|error| format!("merged, but could not move {id} to Done: {error}"))?;
